@@ -93,9 +93,15 @@ const char htmlBottom[] PROGMEM = R"=====(
 </html>
 )=====";
 
+// version (asset links), I2C SDA pin, SCL pin (for the dashboard's "no sensors" hint), version,
 // state, network label, SSID, IP, RSSI, signal %, local time, uptime d h m s, more time rows (HTML),
-// I2C SDA pin, SCL pin, system rows (HTML) (the sensors are filled in from /api)
+// system rows (HTML). The sensor dashboard is drawn by dashboard.js from /api.
 const char htmlMain[] PROGMEM = R"=====(
+      <link rel='stylesheet' href='dashboard.css?v=%s'>
+      <h3>Sensors</h3>
+      <section id='dash' data-sda='%d' data-scl='%d'><p><small>Loading...</small></p></section>
+      <noscript><p><small>The sensor dashboard needs JavaScript; the values are in <a href="api">/api</a>.</small></p></noscript>
+      <script src='dashboard.js?v=%s' defer></script>
       <h3>Status</h3>
       <fieldset>
         <legend><strong>🛜 Network</strong></legend>
@@ -115,47 +121,10 @@ const char htmlMain[] PROGMEM = R"=====(
         %s
       </fieldset>
       <fieldset>
-        <legend><strong>📈 Sensors</strong></legend>
-        <div id='sensors'><small>Loading...</small></div>
-      </fieldset>
-      <script>
-        // Sensor values from /api, refreshed every second while the page is open
-        function fixed(x, digits) { return x === undefined ? '-' : x.toFixed(digits); }
-        function current(a) { return Math.abs(a) < 1 ? (a * 1000).toFixed(1) + ' mA' : a.toFixed(3) + ' A'; }
-        function power(w) { return Math.abs(w) < 1 ? (w * 1000).toFixed(0) + ' mW' : w.toFixed(2) + ' W'; }
-        function gas(ohm) { return ohm >= 1e6 ? (ohm / 1e6).toFixed(2) + ' M&Omega;' : (ohm / 1e3).toFixed(1) + ' k&Omega;'; }
-        function row(label, value) { return '<br/><label>' + label + ' <kbd>' + value + '</kbd></label>'; }
-        function renderSensor(s) {
-          var html = '<p><label><kbd>' + s.name + ' 0x' + s.address.toString(16).toUpperCase() + '</kbd> <kbd>' + s.status + '</kbd></label>';
-          if (s.channels) {
-            s.channels.forEach(function (c, i) {
-              var label = s.channels.length > 1 ? 'Channel ' + (i + 1) : 'Power';
-              if (c.connected === false) { html += row(label, 'not connected (no voltage)'); return; }
-              html += row(label, c.voltage_v.toFixed(2) + ' V') + ' <kbd>' + current(c.current_a) + (c.over_range ? ' (over range)' : '')
-                + '</kbd> <kbd>' + power(c.power_w) + '</kbd>';
-            });
-          }
-          if (s.temperature_c !== undefined) html += row('Temperature', fixed(s.temperature_c, 1) + ' &deg;C');
-          if (s.humidity_pct !== undefined) html += row('Humidity', fixed(s.humidity_pct, 1) + ' %%');
-          if (s.pressure_hpa !== undefined) html += row('Pressure', fixed(s.pressure_hpa, 1) + ' hPa');
-          if (s.gas_ohm !== undefined) html += row('Gas resistance', gas(s.gas_ohm));
-          return html + '</p>';
-        }
-        function refreshSensors() {
-          fetch('api').then(function (r) { return r.json(); }).then(function (j) {
-            var list = j.sensors || [];
-            document.getElementById('sensors').innerHTML = list.length ? list.map(renderSensor).join('')
-              : '<small>None found. Connect sensors to the I2C bus (SDA GPIO %d, SCL GPIO %d, 3.3V); they are detected within seconds.</small>';
-          }).catch(function () {});
-        }
-        refreshSensors();
-        setInterval(refreshSensors, 1000);
-      </script>
-      <fieldset>
         <legend><strong>📟 System</strong></legend>
         %s
       </fieldset>
-      <p><small>JSON: <a href="api">/api</a> (status), <a href="config">/config</a> (settings)</small></p>
+      <p><small>JSON: <a href="api">/api</a> (status), /api/history?id=&lt;sensor id&gt; (graph history), <a href="config">/config</a> (settings)</small></p>
 )=====";
 
 // SSID, power options

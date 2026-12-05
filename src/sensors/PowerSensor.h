@@ -35,6 +35,7 @@ public:
   // Current history of a channel, oldest first: i = 0..getHistoryCount()-1
   uint8_t getHistoryCount() const { return historyCount; }
   float getHistory(uint8_t channel, uint8_t i) const;
+  unsigned long getHistoryAge(unsigned long now) const { return now - tsPublish; }   // Of the newest point
 
 protected:
   CPowerSensor(SensorModel model, uint8_t address, uint8_t channels);

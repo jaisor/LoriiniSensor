@@ -64,10 +64,12 @@ private:
   void handleDevice(AsyncWebServerRequest *request);
   void handleFactoryReset(AsyncWebServerRequest *request);
   void handleReboot(AsyncWebServerRequest *request);
-  void handleStyleCSS(AsyncWebServerRequest *request);
+  // A PROGMEM file as is; cacheable for a day (the dashboard's are linked with ?v=<version>)
+  static void sendAsset(AsyncWebServerRequest *request, const char *type, const char *data);
 
   void handleRestAPI_Status(AsyncWebServerRequest *request);
   void handleRestAPI_Config(AsyncWebServerRequest *request);
+  void handleRestAPI_History(AsyncWebServerRequest *request);   // /api/history?id=<sensor id>
   void fillStatusJson(JsonDocument &json);
 
   void printHTMLTop(Print *p);

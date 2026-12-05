@@ -31,6 +31,7 @@ int dBmtoPercentage(int dBm) {
 #ifdef SENSORS
 // One sensor as JSON: what it is, whether it answers, and its latest values
 static void sensorToJson(const CSensor &s, JsonObject o) {
+  o["id"] = s.getId();
   o["model"] = SENSOR_modelId(s.getModel());
   o["name"] = s.getName();
   o["address"] = s.getAddress();
@@ -212,7 +213,15 @@ void CWifiManager::startServer() {
 
   // Web
   server->on("/", HTTP_GET, [this](AsyncWebServerRequest *request) { handleRoot(request); });
-  server->on("/style.css", HTTP_GET, [this](AsyncWebServerRequest *request) { handleStyleCSS(request); });
+  server->on("/style.css", HTTP_GET, [](AsyncWebServerRequest *request) {
+    sendAsset(request, "text/css; charset=UTF-8", cssPico);
+  });
+  server->on("/dashboard.css", HTTP_GET, [](AsyncWebServerRequest *request) {
+    sendAsset(request, "text/css; charset=UTF-8", cssDashboard);
+  });
+  server->on("/dashboard.js", HTTP_GET, [](AsyncWebServerRequest *request) {
+    sendAsset(request, "text/javascript; charset=UTF-8", jsDashboard);
+  });
   server->on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest *request){ request->send(404); });
 
   server->on("/wifi", HTTP_GET | HTTP_POST, [this](AsyncWebServerRequest *request) { handleWifi(request); });
@@ -249,6 +258,8 @@ void CWifiManager::startServer() {
   });
   server->addHandler(configHandler);
 
+  // Before /api, which also takes the paths under it
+  server->on("/api/history", HTTP_GET, [this](AsyncWebServerRequest *request) { handleRestAPI_History(request); });
   server->on("/api", HTTP_GET, [this](AsyncWebServerRequest *request) { handleRestAPI_Status(request); });
 
   // Captive portal: in setup mode every name resolves here, and whatever page a phone or laptop
@@ -417,6 +428,7 @@ void CWifiManager::handleRoot(AsyncWebServerRequest *request) {
   AsyncResponseStream *response = request->beginResponseStream("text/html; charset=UTF-8", 6144);
   printHTMLTop(response);
   response->printf_P(htmlMain,
+    VERSION, (int)I2C_SDA, (int)I2C_SCL, VERSION,
     deviceStateToString(device->getState()),
     isApMode() ? "Access point" : "Network", net.ssid,
     net.ip,
@@ -424,7 +436,6 @@ void CWifiManager::handleRoot(AsyncWebServerRequest *request) {
     currentTimeStr.c_str(),
     (unsigned)(sec / 86400), (unsigned)((sec / 3600) % 24), (unsigned)((sec / 60) % 60), (unsigned)(sec % 60),
     timeRows.c_str(),
-    (int)I2C_SDA, (int)I2C_SCL,
     systemRows.c_str()
   );
   printHTMLBottom(response);
@@ -712,6 +723,83 @@ void CWifiManager::handleRestAPI_Status(AsyncWebServerRequest *request) {
   request->send(response);
 }
 
+#ifdef SENSORS
+// A JSON array of count values, at(i) oldest first, null where unknown. Written straight out rather
+// than through a JsonDocument, which would take several times the RAM (the ESP8266 has little).
+template<typename F>
+static void printSeries(Print &p, uint8_t count, uint8_t digits, F at) {
+  p.print('[');
+  for (uint8_t i = 0; i < count; i++) {
+    if (i) p.print(',');
+    const float v = at(i);
+    if (isnan(v) || isinf(v)) {
+      p.print("null");
+    } else {
+      p.print(v, digits);
+    }
+  }
+  p.print(']');
+}
+
+static unsigned long historyAge(unsigned long age) {
+  return (long)age < 0 ? 0 : age;   // The loop may have added a point since millis() was read
+}
+#endif
+
+// The graph history the device keeps for one sensor, for the status page to start its graphs with:
+// {"id", "step_ms" (between points), "age_ms" (of the newest point), and the points, oldest first:
+// "channels": [{"current_a": [...]}, ...] (power: only the current is kept) or
+// "values": {"temperature_c": [...], ...} (environment)}
+void CWifiManager::handleRestAPI_History(AsyncWebServerRequest *request) {
+  Log.traceln("handleRestAPI_History");
+  if (!request->hasParam("id")) {
+    request->send(400, "text/plain", "id missing");
+    return;
+  }
+  const uint16_t id = (uint16_t)request->getParam("id")->value().toInt();
+  AsyncResponseStream *response = request->beginResponseStream("application/json; charset=UTF-8", 1024);
+  bool found = false;
+  #ifdef SENSORS
+  device->getSensors().forEach([&](const CSensor &s) {
+    if (found || s.getId() != id) return;
+    found = true;
+    const unsigned long now = millis();
+    response->printf("{\"id\":%u,", (unsigned)id);
+    if (s.getKind() == SensorKind::POWER) {
+      const CPowerSensor &p = static_cast<const CPowerSensor&>(s);
+      const uint8_t n = p.getHistoryCount();
+      response->printf("\"step_ms\":%u,\"age_ms\":%lu,\"channels\":[", (unsigned)POWER_PUBLISH_MS,
+        n ? historyAge(p.getHistoryAge(now)) : 0UL);
+      for (uint8_t ch = 0; ch < p.getChannelCount(); ch++) {
+        response->print(ch ? ",{\"current_a\":" : "{\"current_a\":");
+        printSeries(*response, n, 5, [&](uint8_t i) { return p.getHistory(ch, i); });
+        response->print('}');
+      }
+      response->print("]}");
+    } else {
+      const CEnvSensor &e = static_cast<const CEnvSensor&>(s);
+      const uint8_t n = e.getHistoryCount();
+      response->printf("\"step_ms\":%u,\"age_ms\":%lu,\"values\":{", (unsigned)ENV_HISTORY_MS,
+        n ? historyAge(e.getHistoryAge(now)) : 0UL);
+      bool first = true;
+      for (uint8_t i = 0; i < ENV_VALUE_COUNT; i++) {
+        const EnvValue v = (EnvValue)i;
+        if (!e.has(v)) continue;
+        response->printf("%s\"%s\":", first ? "" : ",", SENSOR_envValueId(v));
+        first = false;
+        printSeries(*response, n, v == EnvValue::GAS ? 0 : 2, [&](uint8_t k) { return e.getHistory(v, k); });
+      }
+      response->print("}}");
+    }
+  });
+  #endif
+  if (!found) {
+    response->setCode(404);
+    response->print("{\"error\":\"no such sensor\"}");
+  }
+  request->send(response);
+}
+
 void CWifiManager::handleRestAPI_Config(AsyncWebServerRequest *request) {
   Log.traceln("handleRestAPI_Config: %s", request->methodToString());
 
@@ -755,11 +843,9 @@ void CWifiManager::handleRestAPI_Config(AsyncWebServerRequest *request) {
   request->send(response);
 }
 
-void CWifiManager::handleStyleCSS(AsyncWebServerRequest *request) {
-  Log.traceln("handleStyleCSS");
-  // Served from flash as is; the browser may cache it for a day
-  AsyncWebServerResponse *response = request->beginResponse(200, "text/css; charset=UTF-8",
-    (const uint8_t *)cssPico, strlen_P(cssPico));
+void CWifiManager::sendAsset(AsyncWebServerRequest *request, const char *type, const char *data) {
+  // Served from flash as is
+  AsyncWebServerResponse *response = request->beginResponse(200, type, (const uint8_t *)data, strlen_P(data));
   response->addHeader("Cache-Control", "max-age=86400");
   request->send(response);
 }

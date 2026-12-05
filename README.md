@@ -100,16 +100,19 @@ back to the access point, and from there retries the network every minute while 
 
 | Route | |
 |---|---|
-| `/` | Status: network, time, deep sleep, live values of every sensor, battery, memory |
+| `/` | Sensor dashboard (below), then status: network, time, deep sleep, battery, memory |
 | `/wifi` | Network and transmit power (saves and reboots) |
 | `/device` | Name, timezone, screen brightness, screen saver, button sounds volume (Waveshare) or deep sleep (headless), detected sensors and shunt resistors (applied live), config export/import, reboot, factory reset |
 | `/mqtt` | MQTT broker, base topic, Home Assistant discovery and publish interval (applied live), connection status, topic list |
 | `/update` | OTA firmware update (ElegantOTA) |
-| `/api` | Status JSON, including a `sensors` array with each sensor's readings |
+| `/api` | Status JSON, including a `sensors` array with each sensor's `id` and readings |
+| `/api/history?id=` | The graph history the device keeps for a sensor: 10 min of environment values (6 s apart), 20 s of current per power channel (200 ms apart), oldest first |
 | `/config` | `GET` settings JSON (no WiFi password), `POST` JSON to import (saves and reboots) |
 | `/log` | Recent log lines (reading clears them) |
 
 In setup mode (access point) any other address redirects to `/wifi` (captive portal).
+
+The status page opens with a dashboard: a card per detected sensor, with a row per value (temperature, humidity, ...) or, for the current monitors, per channel (current, voltage and power). Each value is shown large with a graph of the last 10 minutes to its right; hovering over or touching a graph shows the value at that time, and the caption gives the range. The graphs start with the history the device keeps (`/api/history`) and grow from the page's polls of `/api` every second, so voltage and power graphs fill while the page is open. Cards collapse with a click on their title, and the browser remembers that.
 
 ## OTA updates (ElegantOTA Pro)
 
