@@ -4,6 +4,7 @@
 
 #ifdef MQTT
 
+#include "wifi/WiFiCompat.h"
 #include <WiFiClient.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
@@ -12,6 +13,9 @@
 #include <vector>
 #include "Device.h"
 
+#ifndef ESP8266
+  #define MQTT_TASK           // Its own FreeRTOS task; the ESP8266 has none, so it runs from loop()
+#endif
 #define MQTT_TASK_MS          50      // Task cadence: client loop and sensor sampling
 #define MQTT_TASK_STACK       8192
 #define MQTT_RECONNECT_MS     15000   // Between connection attempts (they block only the MQTT task)
@@ -19,6 +23,8 @@
 #define MQTT_CLEANUP_MS       20000   // After connecting, remove discovery of sensors no longer present
                                       // (sensors take up to SENSOR_IDENTIFY_TRIES scans to be found)
 #define MQTT_STALE_MAX        64      // Retained discovery topics collected for that cleanup
+#define MQTT_SETTLE_MS        2000    // After connecting, before counting as reported: retained
+                                      // configuration on <base>/config arrives by then
 
 #ifdef SENSORS
   #include "sensors/Sensors.h"
@@ -37,6 +43,7 @@ struct mqtt_sensor_t {
   bool online;
   bool seen;             // Still in CSensors at the last sync
   bool announced;        // Availability and discovery sent on this connection
+  bool published;        // State sent on this connection
   bool availabilityDirty;
   uint32_t sample;       // Last CSensor::getSample() accumulated
   // Power: index channel * 3 + (voltage, current, power). Environment: index EnvValue.
@@ -49,7 +56,8 @@ struct mqtt_sensor_t {
 #endif
 
 // Publishes the sensors to an MQTT broker, with Home Assistant discovery. Runs in its own task, so a
-// broker that's slow or unreachable never stalls the display: connecting blocks for seconds.
+// broker that's slow or unreachable never stalls the display: connecting blocks for seconds. The
+// ESP8266 has no tasks: there loop() runs it, and connecting blocks the loop (no display to stall).
 //
 // Topics, all under <base> = <configuration.mqttTopic>/<device id>:
 //   availability          "online" / "offline" (last will), retained
@@ -66,8 +74,11 @@ public:
   explicit CMqttManager(CDevice *device);
 
   void begin();      // Starts the task; it waits for the network and a configured server
+  void loop();       // From the main loop: runs the client without MQTT_TASK, nothing with it
   void reconfigure() { reconfigureRequested = true; }   // Settings changed (any task)
-  void stop(unsigned long timeoutMs);   // Publish "offline" and disconnect, before a reboot
+  // Disconnect for good, before a reboot ("offline" published) or deep sleep (not published: the
+  // device is still there, and a clean disconnect keeps the broker from sending the last will)
+  void stop(unsigned long timeoutMs, bool announceOffline = true);
 
   // Configuration JSON received on <base>/config, from the MQTT task
   void onConfig(std::function<void(JsonDocument&)> f) { configHandler = f; }
@@ -76,6 +87,8 @@ public:
   bool isEnabled() const { return enabled.load(); }
   bool isConnected() const { return connected.load(); }
   int getStateCode() const { return stateCode.load(); }   // PubSubClient state()
+  // Since connecting: diagnostics and every answering sensor published, and MQTT_SETTLE_MS passed
+  bool hasReported() const { return reported.load(); }
   static const char* stateText(int code);
   static String baseTopic();    // From the saved settings
 
@@ -83,14 +96,20 @@ private:
   CDevice *device;
   WiFiClient client;
   PubSubClient mqtt;
+  #ifdef MQTT_TASK
   TaskHandle_t task = nullptr;
+  #else
+  unsigned long tsStep = 0, stepMs = 0;
+  #endif
   std::function<void(JsonDocument&)> configHandler;
 
   std::atomic<bool> reconfigureRequested{true};
   std::atomic<bool> stopRequested{false};
+  std::atomic<bool> stopOffline{true};
   std::atomic<bool> stopped{false};
   std::atomic<bool> enabled{false};
   std::atomic<bool> connected{false};
+  std::atomic<bool> reported{false};
   std::atomic<int> stateCode{MQTT_DISCONNECTED};
 
   // Settings in use, copied when (re)configured: PubSubClient keeps the server pointer
@@ -115,12 +134,15 @@ private:
   std::vector<mqtt_sensor_t> sensors;
   #endif
 
+  #ifdef MQTT_TASK
   static void taskEntry(void *arg);
-  void run();
+  #endif
+  unsigned long step();   // One round; returns the ms until the next
   void applySettings();
   bool networkUp();
   void connect();
-  void disconnect();
+  void disconnect(bool announceOffline = true);
+  void checkReported();
   void onMessage(char *topic, uint8_t *payload, unsigned int length);
 
   String topic(const char *suffix) const { return base + "/" + suffix; }
@@ -152,7 +174,7 @@ private:
   void announceSensor(mqtt_sensor_t &slot);
   void removeSensor(const mqtt_sensor_t &slot);
   void publishAvailability(mqtt_sensor_t &slot);
-  void publishState(mqtt_sensor_t &slot, bool force);
+  bool publishState(mqtt_sensor_t &slot, bool force);   // True when sent
   #endif
 };
 

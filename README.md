@@ -11,6 +11,10 @@ WiFi with a setup access point, a web UI for configuration, OTA updates, and a s
 showing the I2C sensors it finds: current / voltage monitors and environment sensors, several at once. The
 readings are also published over MQTT, with Home Assistant discovery.
 
+The same firmware also builds **headless**, for plain ESP32, ESP32-C3, ESP32-S3, Seeed XIAO and ESP8266 boards
+without a screen: set up and read through the web UI, MQTT and the JSON API, with optional deep sleep between
+readings for battery power (see [Headless boards](#headless-boards)).
+
 The WiFi manager, web pages, MQTT topics and configuration storage follow [ESP_LED_Controller](https://github.com/jaisor/ESP_LED_Controller).
 
 ## Build and flash
@@ -22,6 +26,65 @@ pio device monitor           # serial log over the native USB port
 ```
 
 If the board doesn't show up as a serial port, hold **BOOT**, press **RST**, release BOOT, and upload again.
+
+## Headless boards
+
+Boards without the Waveshare screen build from the environments below (`pio run -e xiao_esp32c3 -t upload`, ...).
+They have no screen, buttons or buzzer: everything is done on the web UI, and the readings go out over MQTT and
+`/api`. Sensors go on the board's default I2C pins (VCC 3.3V, GND):
+
+| Environment | Board | SDA | SCL |
+|---|---|---|---|
+| `esp32` | ESP32 DevKit (ESP-WROOM-32), 4MB | GPIO 21 | GPIO 22 |
+| `esp32c3` | ESP32-C3 DevKitM-1 and similar, 4MB | GPIO 8 | GPIO 9 |
+| `esp32s3` | ESP32-S3 DevKitC-1 and similar, 4MB or more | GPIO 8 | GPIO 9 |
+| `xiao_esp32c3` | Seeed XIAO ESP32C3 | D4 (GPIO 6) | D5 (GPIO 7) |
+| `xiao_esp32s3` | Seeed XIAO ESP32S3 (and Sense) | D4 (GPIO 5) | D5 (GPIO 6) |
+| `xiao_esp32c6` | Seeed XIAO ESP32C6 | D4 (GPIO 22) | D5 (GPIO 23) |
+| `xiao_esp32c5` | Seeed XIAO ESP32C5 | D4 | D5 |
+| `esp8266` | ESP-12E / ESP-12F boards: NodeMCU, Wemos D1 mini | D2 (GPIO 4) | D1 (GPIO 5) |
+
+Other pins: add `-D I2C_SDA=<gpio> -D I2C_SCL=<gpio>` to the environment's `build_flags`. Another board of the
+same chip family usually works with its own `board =` in a copy of the closest environment.
+
+**Setup.** As on the Waveshare board, with no network configured the device starts the access point
+`LoriiniSensor_<chip id>` (password `password123`). The access point is also a captive portal: a phone or laptop
+joining it is offered the WiFi page by itself (otherwise open <http://192.168.4.1>). Once on your network, find the
+device's address in your router, or set up MQTT and read `ip` from `<base>/json`.
+
+**ESP8266.** The web pages are kept in flash and the log buffer is smaller (2KB), but RAM is still tight (about
+35KB free once running). MQTT runs from the main loop, as the ESP8266 has no tasks, so connection attempts to a
+broker that can't be reached hold up the loop for a few seconds.
+
+### Deep sleep
+
+For battery-powered sensors, **Deep sleep** on the Device page (also `deepSleepDurationSec` in the backup file,
+`/config` and the MQTT `config` topic; 0 or 10 to 3600 seconds) makes the device report and sleep in a cycle, like
+[wifi-climate-sensor](https://github.com/jaisor/wifi-climate-sensor):
+
+1. Wake (a fresh boot), join the network, find the sensors and take readings.
+2. Connect to MQTT and publish the diagnostics and every sensor that answers, then wait 2 seconds for a retained
+   message on `<base>/config` (which can change the settings, including turning sleep off).
+3. Power the sensors down (INA219 / INA3221 power-down mode, BME280 sleep mode) and deep sleep for the set time,
+   waking on a timer.
+
+It needs an MQTT server: without one the device has nothing to report to and stays awake. It doesn't sleep:
+
+- for a minute after power on or a reset (not after a wake), so the web page can be reached;
+- for two minutes after any web request: the status page, which refreshes every second, keeps it awake while open;
+- while in setup mode (the access point) with someone connected, or no network configured;
+- during an OTA update.
+
+If the network or the broker can't be reached within a minute it sleeps anyway and tries again at the next wake.
+To turn sleep off without catching the device awake, publish `{"deepSleepDurationSec":0}` retained to
+`<base>/config`, or factory reset it.
+
+While it sleeps the device stays `online` on MQTT: it disconnects cleanly, so the broker doesn't send the last will.
+Discovery instead gives every entity an `expire_after` of two sleep periods plus a minute, so Home Assistant shows
+the values as unavailable once the device misses two wakes. Waking from deep sleep doesn't count towards the factory
+reset (and doesn't write to flash); power-cycling still does.
+
+**ESP8266:** the timer wakes the chip through its reset pin: wire GPIO16 (D0) to RST, or it never wakes.
 
 ## First boot
 
@@ -37,14 +100,16 @@ back to the access point, and from there retries the network every minute while 
 
 | Route | |
 |---|---|
-| `/` | Status: network, time, live values of every sensor, battery, memory |
+| `/` | Status: network, time, deep sleep, live values of every sensor, battery, memory |
 | `/wifi` | Network and transmit power (saves and reboots) |
-| `/device` | Name, timezone, screen brightness, screen saver, button sounds volume, detected sensors and shunt resistors (applied live), config export/import, reboot, factory reset |
+| `/device` | Name, timezone, screen brightness, screen saver, button sounds volume (Waveshare) or deep sleep (headless), detected sensors and shunt resistors (applied live), config export/import, reboot, factory reset |
 | `/mqtt` | MQTT broker, base topic, Home Assistant discovery and publish interval (applied live), connection status, topic list |
 | `/update` | OTA firmware update (ElegantOTA) |
 | `/api` | Status JSON, including a `sensors` array with each sensor's readings |
 | `/config` | `GET` settings JSON (no WiFi password), `POST` JSON to import (saves and reboots) |
 | `/log` | Recent log lines (reading clears them) |
+
+In setup mode (access point) any other address redirects to `/wifi` (captive portal).
 
 ## OTA updates (ElegantOTA Pro)
 
@@ -71,7 +136,8 @@ The firmware only uses the API both versions share (`begin`, `onStart`, `onEnd`,
 
 ## Sensors
 
-Sensors go on the board's I2C bus (also on the extension header) and are found automatically: at boot, and every
+Sensors go on the board's I2C bus (also on the extension header; headless boards: see the table
+[above](#headless-boards)) and are found automatically: at boot, and every
 5 seconds after, so they can be plugged in while it runs. Each one gets its own page in the carousel, and any
 mix of them can be connected at once as long as their addresses differ (up to 8).
 
@@ -151,7 +217,8 @@ Assistant restarts (`homeassistant/status`). The topics are
 `homeassistant/sensor/LoriiniSensor_<device id>/<entity>/config`.
 
 MQTT runs in its own task, so a broker that can't be reached (connection attempts every 15 seconds, each
-blocking for seconds) never stalls the screen or buttons.
+blocking for seconds) never stalls the screen or buttons (on the ESP8266, which has no tasks, it runs from the
+main loop).
 
 ## Factory reset
 

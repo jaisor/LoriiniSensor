@@ -1,7 +1,7 @@
 #include "wifi/HTMLAssets.h"
 
 // Pico CSS (MIT), served as /style.css
-const char cssPico[] = R"=====(
+const char cssPico[] PROGMEM = R"=====(
 @charset "UTF-8";/*!
  * Pico CSS ✨ v2.0.6 (https://picocss.com)
  * Copyright 2019-2024 - Licensed under MIT

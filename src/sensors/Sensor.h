@@ -58,6 +58,10 @@ public:
   // Every loop. True when the sensor went offline or came back.
   bool loop(unsigned long now);
 
+  // Before deep sleep: stop converting, to draw the least current. Chips that convert on request are
+  // idle between readings already. The next boot finds and configures it again.
+  virtual void powerDown() {}
+
 protected:
   SensorModel model;   // A driver for a chip family can refine it in init() (AHT10 / AHT20)
 

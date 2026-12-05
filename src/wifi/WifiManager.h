@@ -1,10 +1,11 @@
 #pragma once
 
-#include <WiFi.h>
-#include <AsyncTCP.h>
+#include "wifi/WiFiCompat.h"
+#include <DNSServer.h>
 #include <ESPAsyncWebServer.h>
 #include <ArduinoJson.h>
 #include <Print.h>
+#include <atomic>
 
 #include "Configuration.h"
 #include "Device.h"
@@ -20,8 +21,10 @@ typedef enum {
 } wifi_status;
 
 // Joins the configured network, or runs a soft AP (<DEVICE_NAME>_<chip id>) when there is none or it
-// can't be reached, and serves the configuration web UI, JSON API and OTA updates on either. Owns the
-// MQTT client (CMqttManager, its own task), which publishes while joined to a network.
+// can't be reached, and serves the configuration web UI, JSON API and OTA updates on either. As a soft
+// AP it is also a captive portal: every name resolves to it and unknown pages lead to the WiFi page,
+// so phones open it by themselves. Owns the MQTT client (CMqttManager, its own task), which publishes
+// while joined to a network. With DEEP_SLEEP it decides when the device may sleep (isSleepDue()).
 class CWifiManager {
 
 private:
@@ -36,6 +39,9 @@ private:
 
   AsyncWebServer* server;
   bool serverStarted = false;  // Routes are registered once; the server stays up across WiFi drops
+  DNSServer *dns = nullptr;    // Captive portal, while running the soft AP
+  std::atomic<unsigned long> tsWebActivity{0};   // Last web request (web server task)
+  std::atomic<bool> otaActive{false};
 
   JsonDocument deviceJson;
 
@@ -68,6 +74,8 @@ private:
   void printHTMLBottom(Print *p);
 
   bool isApMode();
+  bool sleepEnabled();   // Set to sleep, and able to: there is something to report to
+  void applyTxPower();
 
   bool updateConfigFromJson(JsonDocument jsonObj, String *error = nullptr);
 
@@ -76,4 +84,10 @@ public:
   void loop();
 
   bool isRebootNeeded() const { return rebootNeeded; }
+
+  #ifdef DEEP_SLEEP
+  // Time to sleep: reported over MQTT (or given up on that), nobody on the web pages, not in setup mode
+  bool isSleepDue();
+  void prepareSleep();   // Disconnects MQTT (without "offline") and switches WiFi off
+  #endif
 };

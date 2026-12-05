@@ -17,6 +17,7 @@ public:
 
   static bool identify(uint8_t address, bool &humidity);   // Chip ID of a BME280 or a BMP280
   bool init() override;
+  void powerDown() override;
 
 protected:
   bool startMeasurement() override { return true; }

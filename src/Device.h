@@ -3,7 +3,9 @@
 #include <Arduino.h>
 #include <atomic>
 #include "Configuration.h"
-#include "Button.h"
+#ifdef BUTTONS
+  #include "Button.h"
+#endif
 #include "Touch.h"
 #ifdef SENSORS
   #include "sensors/Sensors.h"
@@ -42,7 +44,7 @@ public:
   CDevice();
   virtual ~CDevice();
 
-  // First thing in setup(): latch battery power on and silence the buzzer
+  // First thing in setup(): latch battery power on and silence the buzzer (Waveshare board)
   static void initHardware();
 
   void begin();
@@ -59,8 +61,10 @@ public:
   static uint8_t signalBars(int8_t rssi);  // 0 (unknown) to 4
   const network_info_t& getNetworkInfo() const { return network; }
 
+  #ifdef BATTERY
   float getBatteryVoltage() const { return batteryVoltage; }
   uint8_t getBatteryPercent() const;  // Estimated from the voltage (LiPo discharge curve)
+  #endif
 
   // Bumped whenever anything a screen may show changes; screens redraw when it differs from theirs
   uint32_t getRevision() const { return revision.load(); }
@@ -69,8 +73,14 @@ public:
   // Brief overlay message on the display, e.g. "Saved" or "Powering off"
   void showMessage(const char *message, unsigned long durationMs = 3000);
 
+  #ifdef PWR_SYS_EN
   void powerOff();
+  #endif
 
+  #ifdef DEEP_SLEEP
+  // Powers the sensors down and sleeps for sec, waking into a fresh boot. WiFi must be off already.
+  [[noreturn]] void deepSleep(uint32_t sec);
+  #endif
   #ifdef WIFI
   // Clears the saved network and restarts, which brings the device up in setup mode
   void forgetWifi();
@@ -104,7 +114,9 @@ private:
   bool dropInput = false;         // The current input woke the screen: its gestures are ignored
   unsigned long tsInput = 0;      // Last time a button was down or the screen touched
 
+  #ifdef BUTTONS
   CButton buttons[(uint8_t)ButtonId::COUNT];
+  #endif
   #ifdef TOUCH
   CTouch touch;
   #endif
@@ -119,9 +131,13 @@ private:
   CDisplay *display;
   #endif
 
+  #ifdef BATTERY
   void readBattery();
+  #endif
+  #ifdef BUTTONS
   void handleButtons();
   void onButton(ButtonId id, ButtonEvent event);
+  #endif
   void handleTouch();
   bool inputActivity(bool active);   // Screen saver; true while input is to be dropped
   void handlePowerOff();

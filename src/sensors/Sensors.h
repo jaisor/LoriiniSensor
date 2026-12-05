@@ -5,7 +5,9 @@
 #ifdef SENSORS
 
 #include <functional>
-#include <mutex>
+#ifndef ESP8266
+  #include <mutex>
+#endif
 #include "sensors/Sensor.h"
 #include "sensors/PowerSensor.h"
 #include "sensors/EnvSensor.h"
@@ -52,13 +54,26 @@ public:
   // Any task: calls f for each sensor, in order, with the list locked
   void forEach(std::function<void(const CSensor&)> f) const;
 
+  void powerDown();   // Before deep sleep: every sensor stops converting
+
 private:
   CSensor *sensors[SENSOR_MAX];
   uint8_t count;
   uint32_t listRevision;
   uint8_t failures[SENSOR_SCAN_ADDRESSES];   // Failed identifications per scanned address, while it answers
   unsigned long tsScan;
+  #ifdef ESP8266
+  // A single thread: the web server's callbacks run between loop() calls, never during one
+  struct no_lock_t { void lock() {} void unlock() {} };
+  mutable no_lock_t lock;
+  #else
   mutable std::mutex lock;
+  #endif
+  template<typename L> struct guard_t {
+    L &l;
+    explicit guard_t(L &l) : l(l) { l.lock(); }
+    ~guard_t() { l.unlock(); }
+  };
 
   bool scan();               // True when sensors were added
   bool owned(uint8_t address) const;

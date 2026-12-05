@@ -22,21 +22,44 @@ CMqttManager::CMqttManager(CDevice *device) : device(device) {
 }
 
 void CMqttManager::begin() {
+  #ifdef MQTT_TASK
   // Core 0, beside the WiFi stack: the loop task (display, sensors) has core 1 to itself
   xTaskCreatePinnedToCore(taskEntry, "mqtt", MQTT_TASK_STACK, this, 1, &task, 0);
+  #endif
 }
 
+#ifdef MQTT_TASK
 void CMqttManager::taskEntry(void *arg) {
-  static_cast<CMqttManager*>(arg)->run();
+  CMqttManager *self = static_cast<CMqttManager*>(arg);
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(self->step()));
+  }
 }
 
-void CMqttManager::stop(unsigned long timeoutMs) {
-  if (!task) return;
+void CMqttManager::loop() {
+}
+#else
+void CMqttManager::loop() {
+  if (millis() - tsStep >= stepMs) {
+    stepMs = step();
+    tsStep = millis();
+  }
+}
+#endif
+
+void CMqttManager::stop(unsigned long timeoutMs, bool announceOffline) {
+  stopOffline = announceOffline;
   stopRequested = true;
+  #ifdef MQTT_TASK
+  if (!task) return;
   unsigned long ts = millis();
   while (!stopped && millis() - ts < timeoutMs) {
     delay(10);
   }
+  #else
+  (void)timeoutMs;
+  step();
+  #endif
 }
 
 String CMqttManager::baseTopic() {
@@ -64,7 +87,7 @@ String CMqttManager::discoveryTopic(const char *objectId) const {
 }
 
 bool CMqttManager::networkUp() {
-  return WiFi.status() == WL_CONNECTED && !(WiFi.getMode() & WIFI_MODE_AP);
+  return WiFi.status() == WL_CONNECTED && !(WiFi.getMode() & WIFI_AP);
 }
 
 void CMqttManager::applySettings() {
@@ -83,91 +106,108 @@ void CMqttManager::applySettings() {
   }
 }
 
-void CMqttManager::run() {
-  for (;;) {
-    if (stopRequested) {
-      disconnect();
+unsigned long CMqttManager::step() {
+  if (stopRequested) {
+    if (!stopped) {
+      disconnect(stopOffline);
       stopped = true;
-      vTaskDelay(portMAX_DELAY);
-      continue;
     }
-    if (reconfigureRequested.exchange(false)) {
-      applySettings();
+    return 1000;
+  }
+  if (reconfigureRequested.exchange(false)) {
+    applySettings();
+  }
+
+  #ifdef SENSORS
+  syncSensors();
+  #endif
+
+  if (!enabled || !networkUp()) {
+    if (mqtt.connected()) {
+      mqtt.disconnect();
     }
+    connected = false;
+    wasConnected = false;
+    stateCode = MQTT_DISCONNECTED;
+    return MQTT_TASK_MS * 4;
+  }
 
-    #ifdef SENSORS
-    syncSensors();
-    #endif
-
-    if (!enabled || !networkUp()) {
-      if (mqtt.connected()) {
-        mqtt.disconnect();
-      }
-      connected = false;
+  if (!mqtt.connected()) {
+    connected = false;
+    if (wasConnected) {
       wasConnected = false;
-      stateCode = MQTT_DISCONNECTED;
-      vTaskDelay(pdMS_TO_TICKS(MQTT_TASK_MS * 4));
-      continue;
+      Log.warningln("MQTT connection lost (state %i)", mqtt.state());
+      tsConnect = millis();   // Retry after the usual delay, not in a tight loop
     }
-
-    if (!mqtt.connected()) {
-      connected = false;
-      if (wasConnected) {
-        wasConnected = false;
-        Log.warningln("MQTT connection lost (state %i)", mqtt.state());
-        tsConnect = millis();   // Retry after the usual delay, not in a tight loop
-      }
-      if (!tsConnect || millis() - tsConnect > MQTT_RECONNECT_MS) {
-        tsConnect = millis();
-        connect();
-      }
-      stateCode = mqtt.state();
-      if (!mqtt.connected()) {
-        vTaskDelay(pdMS_TO_TICKS(MQTT_TASK_MS * 4));
-        continue;
-      }
+    if (!tsConnect || millis() - tsConnect > MQTT_RECONNECT_MS) {
+      tsConnect = millis();
+      connect();
     }
-
-    mqtt.loop();
     stateCode = mqtt.state();
     if (!mqtt.connected()) {
-      continue;
+      return MQTT_TASK_MS * 4;
     }
-
-    if (announceDevice) {
-      announceDiagnostics();
-    }
-    #ifdef SENSORS
-    for (auto &slot : sensors) {
-      if (!slot.announced) {
-        announceSensor(slot);
-      } else if (slot.availabilityDirty) {
-        publishAvailability(slot);
-      }
-    }
-    #endif
-
-    if (collectingStale && millis() - tsConnected > MQTT_CLEANUP_MS) {
-      cleanupStale();
-    }
-
-    if (!tsTelemetry || millis() - tsTelemetry > MQTT_TELEMETRY_MS) {
-      publishTelemetry();
-    }
-
-    unsigned long interval = (unsigned long)configuration.mqttIntervalSec * 1000;
-    if (forceStates || millis() - tsPublish >= interval) {
-      tsPublish = millis();
-      #ifdef SENSORS
-      for (auto &slot : sensors) {
-        publishState(slot, forceStates);
-      }
-      #endif
-      forceStates = false;
-    }
-
-    vTaskDelay(pdMS_TO_TICKS(MQTT_TASK_MS));
   }
+
+  mqtt.loop();
+  stateCode = mqtt.state();
+  if (!mqtt.connected()) {
+    return 0;
+  }
+
+  if (announceDevice) {
+    announceDiagnostics();
+  }
+  #ifdef SENSORS
+  for (auto &slot : sensors) {
+    if (!slot.announced) {
+      announceSensor(slot);
+    } else if (slot.availabilityDirty) {
+      publishAvailability(slot);
+    }
+  }
+  #endif
+
+  if (collectingStale && millis() - tsConnected > MQTT_CLEANUP_MS) {
+    cleanupStale();
+  }
+
+  if (!tsTelemetry || millis() - tsTelemetry > MQTT_TELEMETRY_MS) {
+    publishTelemetry();
+  }
+
+  // Every interval; and a sensor not sent since connecting goes out with its first values
+  unsigned long interval = (unsigned long)configuration.mqttIntervalSec * 1000;
+  const bool due = forceStates || millis() - tsPublish >= interval;
+  if (due) {
+    tsPublish = millis();
+  }
+  #ifdef SENSORS
+  for (auto &slot : sensors) {
+    if ((due || !slot.published) && publishState(slot, forceStates)) {
+      slot.published = true;
+    }
+  }
+  #endif
+  forceStates = false;
+
+  checkReported();
+  return MQTT_TASK_MS;
+}
+
+void CMqttManager::checkReported() {
+  if (reported || announceDevice || !tsTelemetry || millis() - tsConnected < MQTT_SETTLE_MS) {
+    return;
+  }
+  #ifdef SENSORS
+  for (auto &slot : sensors) {
+    if (slot.online && (!slot.announced || !slot.published)) {
+      return;
+    }
+  }
+  #endif
+  Log.noticeln("MQTT: everything published");
+  reported = true;
 }
 
 void CMqttManager::connect() {
@@ -185,6 +225,7 @@ void CMqttManager::connect() {
 
   Log.noticeln("MQTT connected, topics under '%s'", base.c_str());
   connected = true;
+  reported = false;
   wasConnected = true;
   tsConnected = millis();
   mqtt.publish(availability.c_str(), "online", true);
@@ -201,6 +242,7 @@ void CMqttManager::connect() {
   #ifdef SENSORS
   for (auto &slot : sensors) {
     slot.announced = false;
+    slot.published = false;
     resetAverages(slot);   // Samples from before the connection: send the latest values instead
   }
   #endif
@@ -208,9 +250,11 @@ void CMqttManager::connect() {
   forceStates = true;
 }
 
-void CMqttManager::disconnect() {
+void CMqttManager::disconnect(bool announceOffline) {
   if (mqtt.connected()) {
-    mqtt.publish(topic("availability").c_str(), "offline", true);
+    if (announceOffline) {
+      mqtt.publish(topic("availability").c_str(), "offline", true);
+    }
     mqtt.disconnect();
     Log.noticeln("MQTT disconnected");
   }
@@ -306,6 +350,12 @@ void CMqttManager::publishDiscovery(const entity_t &e, const String &stateTopic,
   if (e.precision >= 0) doc["suggested_display_precision"] = e.precision;
   if (e.icon) doc["icon"] = e.icon;
   if (e.diagnostic) doc["entity_category"] = "diagnostic";
+  #ifdef DEEP_SLEEP
+  if (configuration.deepSleepDurationSec) {
+    // Stays "online" while asleep: values that miss two wakes are shown as unavailable instead
+    doc["expire_after"] = 2 * configuration.deepSleepDurationSec + SLEEP_MAX_AWAKE_MS / 1000;
+  }
+  #endif
 
   JsonArray availability = doc["availability"].to<JsonArray>();
   availability.add<JsonObject>()["topic"] = topic("availability");
@@ -335,8 +385,10 @@ void CMqttManager::forEachDeviceEntity(std::function<void(const entity_t&)> f) c
   static const entity_t entities[] = {
     { "rssi", "WiFi signal", "{{ value_json.wifi_rssi }}", "signal_strength", "dBm", 0, nullptr, true },
     { "ip", "IP address", "{{ value_json.ip }}", nullptr, nullptr, -1, "mdi:ip-network", true },
+    #ifdef BATTERY
     { "battery", "Battery", "{{ value_json.battery_pct }}", "battery", "%", 0, nullptr, true },
     { "battery_voltage", "Battery voltage", "{{ value_json.battery_v }}", "voltage", "V", 2, nullptr, true },
+    #endif
   };
   for (auto &e : entities) {
     f(e);
@@ -364,14 +416,21 @@ void CMqttManager::publishTelemetry() {
   doc["wifi_rssi"] = WiFi.RSSI();
   doc["wifi_percent"] = dBmtoPercentage(WiFi.RSSI());
   doc["uptime_millis"] = CONFIG_getUpTime();
+  #ifdef BATTERY
   doc["battery_v"] = roundTo(device->getBatteryVoltage(), 3);
   doc["battery_pct"] = device->getBatteryPercent();
+  #endif
   doc["heap_free"] = ESP.getFreeHeap();
-  doc["psram_free"] = ESP.getFreePsram();
+  if (CONFIG_getPsramSize()) {
+    doc["psram_free"] = CONFIG_getFreePsram();
+  }
   #ifdef SENSORS
   doc["sensor_count"] = sensors.size();
   #endif
   doc["publish_interval_sec"] = configuration.mqttIntervalSec;
+  #ifdef DEEP_SLEEP
+  doc["deep_sleep_sec"] = configuration.deepSleepDurationSec;
+  #endif
   doc["config_topic"] = topic("config");
   publishJson(topic("json"), doc, true);
 }
@@ -578,14 +637,14 @@ void CMqttManager::publishAvailability(mqtt_sensor_t &slot) {
 }
 
 // The average since the last publish; with force, the latest values when there was no new sample
-void CMqttManager::publishState(mqtt_sensor_t &slot, bool force) {
+bool CMqttManager::publishState(mqtt_sensor_t &slot, bool force) {
   bool fresh = false, known = false;
   for (uint8_t i = 0; i < MQTT_SENSOR_VALUES; i++) {
     if (slot.n[i]) fresh = true;
     if (!isnan(slot.last[i])) known = true;
   }
   if (!slot.online || !(fresh || (force && known))) {
-    return;   // Nothing new (or not answering, which its availability says)
+    return false;   // Nothing new (or not answering, which its availability says)
   }
 
   auto value = [&slot](uint8_t i) -> float {
@@ -618,6 +677,7 @@ void CMqttManager::publishState(mqtt_sensor_t &slot, bool force) {
   }
   publishJson(topic(slot.key) + "/state", doc, true);
   resetAverages(slot);
+  return true;
 }
 
 #endif // SENSORS

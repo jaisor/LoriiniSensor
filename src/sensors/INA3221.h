@@ -18,6 +18,7 @@ public:
 
   static bool identify(uint8_t address);   // Answers with the INA3221's IDs
   bool init() override;
+  void powerDown() override;
 
 protected:
   bool readChannels(power_reading_t *out) override;

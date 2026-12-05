@@ -18,6 +18,7 @@
 #define CONFIG_SADC(x)   ((x) << 3)
 #define ADC_32_SAMPLES   0b1101      // 12-bit, 32 sample average, 17.02ms
 #define MODE_CONTINUOUS  0b111       // Shunt and bus, continuous
+#define MODE_MASK        0b111       // 000: power-down
 
 #define CONFIG_VALUE (CONFIG_BRNG_32V | CONFIG_PG_320MV | CONFIG_BADC(ADC_32_SAMPLES) | CONFIG_SADC(ADC_32_SAMPLES) | MODE_CONTINUOUS)
 
@@ -41,6 +42,10 @@ bool CINA219::init() {
   Log.infoln("INA219 at 0x%x, shunt %u mOhm", addr, configuration.ina219ShuntMilliOhm);
   restart();
   return true;
+}
+
+void CINA219::powerDown() {
+  I2C_writeReg16(getAddress(), REG_CONFIG, CONFIG_VALUE & ~MODE_MASK);
 }
 
 bool CINA219::readChannels(power_reading_t *out) {

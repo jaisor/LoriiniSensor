@@ -24,6 +24,7 @@
 #define OSRS_X2          0b010
 #define OSRS_X16         0b101
 #define MODE_NORMAL      0b11
+#define MODE_SLEEP       0b00
 #define STANDBY_500MS    0b100
 #define FILTER_4         0b010
 
@@ -97,6 +98,10 @@ bool CBME280::init() {
   Log.infoln("%s at 0x%x", getName(), addr);
   restart();
   return true;
+}
+
+void CBME280::powerDown() {
+  I2C_writeReg8(getAddress(), REG_CTRL_MEAS, (OSRS_X2 << 5) | (OSRS_X16 << 2) | MODE_SLEEP);
 }
 
 CEnvSensor::ReadResult CBME280::readMeasurement(float *out) {

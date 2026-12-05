@@ -3,11 +3,16 @@
 #include <Arduino.h>
 
 // printf templates - a literal percent sign is written %%
-extern const char htmlTop[];
-extern const char htmlBottom[];
-extern const char htmlMain[];
-extern const char htmlWifi[];
-extern const char htmlDevice[];
-extern const char htmlMqtt[];
+// In flash (PROGMEM): print them with printf_P, which is printf on the ESP32
+extern const char htmlTop[] PROGMEM;
+extern const char htmlBottom[] PROGMEM;
+extern const char htmlMain[] PROGMEM;
+extern const char htmlWifi[] PROGMEM;
+extern const char htmlDeviceTop[] PROGMEM;
+extern const char htmlDeviceScreen[] PROGMEM;
+extern const char htmlDeviceSound[] PROGMEM;
+extern const char htmlDeviceSleep[] PROGMEM;
+extern const char htmlDeviceBottom[] PROGMEM;
+extern const char htmlMqtt[] PROGMEM;
 
-extern const char cssPico[];  // CSSAssets.cpp, served as is
+extern const char cssPico[] PROGMEM;  // CSSAssets.cpp, served as is

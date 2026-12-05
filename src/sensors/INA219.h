@@ -19,6 +19,7 @@ public:
   // Resets and configures the chip, checking it reads the configuration back. Refuses TI chips that
   // carry ID registers (INA3221, INA226, HDC1080, ...), which the INA219 doesn't have.
   bool init() override;
+  void powerDown() override;
 
 protected:
   bool readChannels(power_reading_t *out) override;

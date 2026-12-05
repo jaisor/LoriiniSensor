@@ -1,7 +1,7 @@
 #include "wifi/HTMLAssets.h"
 
 // name, SSID, signal %, MQTT status (HTML, may be empty), uptime h, m, s, name
-const char htmlTop[] = R"=====(
+const char htmlTop[] PROGMEM = R"=====(
 <!doctype html>
 <html lang="en" data-theme="dark">
   <head>
@@ -84,7 +84,7 @@ const char htmlTop[] = R"=====(
 )=====";
 
 // version
-const char htmlBottom[] = R"=====(
+const char htmlBottom[] PROGMEM = R"=====(
     </main>
     <footer class="container">
       <small>Version %s</small>
@@ -93,9 +93,9 @@ const char htmlBottom[] = R"=====(
 </html>
 )=====";
 
-// state, network label, SSID, IP, RSSI, signal %, local time, uptime d h m s,
-// battery V, heap free/total KB, PSRAM free/total KB (the sensors are filled in from /api)
-const char htmlMain[] = R"=====(
+// state, network label, SSID, IP, RSSI, signal %, local time, uptime d h m s, more time rows (HTML),
+// I2C SDA pin, SCL pin, system rows (HTML) (the sensors are filled in from /api)
+const char htmlMain[] PROGMEM = R"=====(
       <h3>Status</h3>
       <fieldset>
         <legend><strong>🛜 Network</strong></legend>
@@ -112,6 +112,7 @@ const char htmlMain[] = R"=====(
         <label>Local time <kbd>%s</kbd></label>
         <br/>
         <label>Uptime <kbd>%ud %02u:%02u:%02u</kbd></label>
+        %s
       </fieldset>
       <fieldset>
         <legend><strong>📈 Sensors</strong></legend>
@@ -144,25 +145,21 @@ const char htmlMain[] = R"=====(
           fetch('api').then(function (r) { return r.json(); }).then(function (j) {
             var list = j.sensors || [];
             document.getElementById('sensors').innerHTML = list.length ? list.map(renderSensor).join('')
-              : '<small>None found. Connect sensors to the I2C bus (SDA GPIO 11, SCL GPIO 10, 3.3V); they are detected within seconds.</small>';
+              : '<small>None found. Connect sensors to the I2C bus (SDA GPIO %d, SCL GPIO %d, 3.3V); they are detected within seconds.</small>';
           }).catch(function () {});
         }
         refreshSensors();
         setInterval(refreshSensors, 1000);
       </script>
       <fieldset>
-        <legend><strong>🔋 Power and memory</strong></legend>
-        <label>Battery <kbd>%.2f V</kbd></label>
-        <br/>
-        <label>Heap <kbd>%u / %u KB free</kbd></label>
-        <br/>
-        <label>PSRAM <kbd>%u / %u KB free</kbd></label>
+        <legend><strong>📟 System</strong></legend>
+        %s
       </fieldset>
       <p><small>JSON: <a href="api">/api</a> (status), <a href="config">/config</a> (settings)</small></p>
 )=====";
 
 // SSID, power options
-const char htmlWifi[] = R"=====(
+const char htmlWifi[] PROGMEM = R"=====(
       <h3>WiFi Settings</h3>
       <form method='POST' action='wifi' enctype='application/x-www-form-urlencoded' delay='10000'>
         <fieldset>
@@ -185,10 +182,9 @@ const char htmlWifi[] = R"=====(
       </form>
 )=====";
 
-// board, chip model, revision, flash MB, PSRAM MB, MAC, name, timezone options,
-// brightness min, brightness value, brightness value (label), screen saver options, volume, volume (label),
-// detected sensors (HTML), INA219 shunt mOhm, INA3221 shunt mOhm, export file name
-const char htmlDevice[] = R"=====(
+// board, chip model, revision, flash MB, PSRAM MB, MAC, name, timezone options; then the optional parts
+// below, and htmlDeviceBottom
+const char htmlDeviceTop[] PROGMEM = R"=====(
       <h3>Device Settings</h3>
       <fieldset>
         <legend><strong>🔩 Hardware</strong></legend>
@@ -212,6 +208,10 @@ const char htmlDevice[] = R"=====(
               %s
             </select>
           </label>
+)=====";
+
+// brightness min, brightness value, brightness value (label), screen saver options
+const char htmlDeviceScreen[] PROGMEM = R"=====(
           <label>
             Screen brightness
             <input type='range' id='screenBrightness' name='screenBrightness' min='%d' max='100' value='%d'
@@ -226,17 +226,40 @@ const char htmlDevice[] = R"=====(
             <sub><small>Without a button press or touch for this long the screen goes dark, dimming to half
               brightness halfway there. The press or touch that wakes it does nothing else.</small></sub>
           </label>
+)=====";
+
+// volume, volume (label)
+const char htmlDeviceSound[] PROGMEM = R"=====(
           <label>
             Button sounds volume
             <input type='range' id='buzzerVolume' name='buzzerVolume' min='0' max='100' value='%d'
               oninput='document.getElementById("volumeValue").textContent = this.value'>
             <sub><small><span id='volumeValue'>%d</span>%% - 0 turns button sounds off</small></sub>
           </label>
+)=====";
+
+// sleep options, MQTT note (HTML), config topic, board note (HTML)
+const char htmlDeviceSleep[] PROGMEM = R"=====(
+          <label>
+            Deep sleep
+            <select name='deepSleepDurationSec' id='deepSleepDurationSec'>
+              %s
+            </select>
+            <sub><small>Saves battery: once every sensor has been published over MQTT the device sleeps this long,
+              then wakes, measures and publishes again. %s
+              Asleep, this page can't be reached: the device stays awake for a minute after power on or reset,
+              and for two minutes after any page is opened. To turn sleep off without catching it awake, publish
+              <code>{"deepSleepDurationSec":0}</code> (retained) to <code>%s</code>, or factory reset it. %s</small></sub>
+          </label>
+)=====";
+
+// detected sensors (HTML), I2C SDA pin, SCL pin, INA219 shunt mOhm, INA3221 shunt mOhm, export file name
+const char htmlDeviceBottom[] PROGMEM = R"=====(
         </fieldset>
         <fieldset>
           <legend><strong>📈 Sensors</strong></legend>
           <label>Detected %s</label>
-          <sub><small>Found automatically on the I2C bus (SDA GPIO 11, SCL GPIO 10, 3.3V): INA219, INA3221, BME280,
+          <sub><small>Found automatically on the I2C bus (SDA GPIO %d, SCL GPIO %d, 3.3V): INA219, INA3221, BME280,
             BMP280, BME680, BME688, AHT10, AHT20. Several at once work as long as their addresses differ.</small></sub>
           <br/><br/>
           <label>
@@ -255,7 +278,7 @@ const char htmlDevice[] = R"=====(
       <h3>Backup</h3>
       <fieldset>
         <legend><strong>💾 Configuration file</strong></legend>
-        <p><small>Device, time, screen, sound, sensor and MQTT settings as JSON. The WiFi and MQTT passwords are never exported.</small></p>
+        <p><small>Device, time, screen, sound, sleep, sensor and MQTT settings as JSON. The WiFi and MQTT passwords are never exported.</small></p>
         <a href='config' download='%s.json' role='button' class='secondary'>Export</a>
         <br/><br/>
         <label>
@@ -326,7 +349,7 @@ const char htmlDevice[] = R"=====(
 
 // status icon, status text, server, port, user, password placeholder, base topic, discovery checked,
 // interval, max interval, full base topic x5, discovery prefix, discovery node
-const char htmlMqtt[] = R"=====(
+const char htmlMqtt[] PROGMEM = R"=====(
       <h3>MQTT and Home Assistant</h3>
       <fieldset>
         <legend><strong>📡 Connection</strong></legend>

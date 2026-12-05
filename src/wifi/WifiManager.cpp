@@ -13,6 +13,7 @@
 #define MAX_CONNECT_TIMEOUT_MS 15000 // Time to connect before retrying / creating its own AP
 #define RSSI_UPDATE_MS 5000
 #define AP_REBOOT_IDLE_MS 60000      // In AP mode with a network configured, reboot to retry it after this long without clients
+#define DNS_PORT 53
 
 const int RSSI_MAX = -50; // define maximum strength of signal in dBm
 const int RSSI_MIN = -100; // define minimum strength of signal in dBm
@@ -77,6 +78,8 @@ CWifiManager::CWifiManager(CDevice *device)
 
   strcpy(SSID, configuration.wifiSsid);
   server = new AsyncWebServer(WEB_SERVER_PORT);
+  // The settings are in EEPROM: don't write them to the WiFi stack's flash too (on every wake)
+  WiFi.persistent(false);
   connect();
 
   #ifdef MQTT
@@ -111,25 +114,15 @@ void CWifiManager::connect() {
         device->setState(DeviceState::WIFI_CONNECTING);
       }
     }
+    WiFi.mode(WIFI_STA);
     WiFi.begin(SSID, configuration.wifiPassword);
-    wifi_power_t txPower = WIFI_POWER_19_5dBm; // default
-    switch (configuration.wifiPower) {
-      case 76: txPower = WIFI_POWER_19dBm; break;   // 19dBm
-      case 74: txPower = WIFI_POWER_18_5dBm; break; // 18.5dBm
-      case 68: txPower = WIFI_POWER_17dBm; break;   // 17dBm
-      case 60: txPower = WIFI_POWER_15dBm; break;   // 15dBm
-      case 52: txPower = WIFI_POWER_13dBm; break;   // 13dBm
-      case 44: txPower = WIFI_POWER_11dBm; break;   // 11dBm
-      case 34: txPower = WIFI_POWER_8_5dBm; break;  // 8.5dBm
-      case 28: txPower = WIFI_POWER_7dBm; break;    // 7dBm
-      case 20: txPower = WIFI_POWER_5dBm; break;    // 5dBm
-      case 8:  txPower = WIFI_POWER_2dBm; break;    // 2dBm
-      case -4: txPower = WIFI_POWER_MINUS_1dBm; break; // -1dBm
-      default: txPower = WIFI_POWER_19_5dBm; // 19.5dBm
-    }
-    WiFi.setTxPower(txPower);
-    // Modem sleep (the ESP32 default) misses ARP requests and incoming connections between beacons
+    applyTxPower();
+    // Modem sleep (the default) misses ARP requests and incoming connections between beacons
+    #ifdef ESP8266
+    WiFi.setSleepMode(WIFI_NONE_SLEEP);
+    #else
     WiFi.setSleep(false);
+    #endif
     wifiRetries = 0;
 
   } else {
@@ -142,6 +135,11 @@ void CWifiManager::connect() {
       wifiRetries = 0;
       tsAPReboot = millis();
       Log.infoln("Wifi AP '%s' created, listening on '%s'", softAP_SSID, WiFi.softAPIP().toString().c_str());
+      if (!dns) {
+        dns = new DNSServer();
+        dns->setErrorReplyCode(DNSReplyCode::NoError);
+        dns->start(DNS_PORT, "*", WiFi.softAPIP());
+      }
       if (device) {
         device->setNetworkInfo(softAP_SSID, WiFi.softAPIP().toString().c_str(), WIFI_FALLBACK_PASS);
       }
@@ -149,6 +147,30 @@ void CWifiManager::connect() {
       Log.errorln("Wifi AP failed");
     }
   }
+}
+
+// configuration.wifiPower is in 0.25 dBm steps (78 = 19.5 dBm)
+void CWifiManager::applyTxPower() {
+  #ifdef ESP8266
+  WiFi.setOutputPower(constrain(configuration.wifiPower, 0, 82) / 4.0f);
+  #else
+  wifi_power_t txPower = WIFI_POWER_19_5dBm; // default
+  switch (configuration.wifiPower) {
+    case 76: txPower = WIFI_POWER_19dBm; break;   // 19dBm
+    case 74: txPower = WIFI_POWER_18_5dBm; break; // 18.5dBm
+    case 68: txPower = WIFI_POWER_17dBm; break;   // 17dBm
+    case 60: txPower = WIFI_POWER_15dBm; break;   // 15dBm
+    case 52: txPower = WIFI_POWER_13dBm; break;   // 13dBm
+    case 44: txPower = WIFI_POWER_11dBm; break;   // 11dBm
+    case 34: txPower = WIFI_POWER_8_5dBm; break;  // 8.5dBm
+    case 28: txPower = WIFI_POWER_7dBm; break;    // 7dBm
+    case 20: txPower = WIFI_POWER_5dBm; break;    // 5dBm
+    case 8:  txPower = WIFI_POWER_2dBm; break;    // 2dBm
+    case -4: txPower = WIFI_POWER_MINUS_1dBm; break; // -1dBm
+    default: txPower = WIFI_POWER_19_5dBm; // 19.5dBm
+  }
+  WiFi.setTxPower(txPower);
+  #endif
 }
 
 void CWifiManager::listen() {
@@ -174,14 +196,20 @@ void CWifiManager::listen() {
   }
 
   // NTP - Using POSIX timezone string for automatic DST handling
-  const char* timezone = CONFIG_getTzString(configuration.gmtOffset_sec);
-  Log.infoln("Configuring time from %s with timezone %s (GMT offset: %l)", configuration.ntpServer, timezone, configuration.gmtOffset_sec);
-  configTzTime(timezone, configuration.ntpServer);
+  Log.infoln("Configuring time from %s with timezone %s (GMT offset: %l)", configuration.ntpServer,
+    CONFIG_getTzString(configuration.gmtOffset_sec), configuration.gmtOffset_sec);
+  CONFIG_applyTimezone();
 }
 
 // Runs once. The server listens on any address, so it keeps working across WiFi drops; restarting it
 // on reconnect fails to bind port 80 while earlier connections are still open or in TIME_WAIT.
 void CWifiManager::startServer() {
+  // Every request keeps a sleeping device awake for a while (isSleepDue())
+  server->addMiddleware([this](AsyncWebServerRequest *request, ArMiddlewareNext next) {
+    tsWebActivity = millis();
+    next();
+  });
+
   // Web
   server->on("/", HTTP_GET, [this](AsyncWebServerRequest *request) { handleRoot(request); });
   server->on("/style.css", HTTP_GET, [this](AsyncWebServerRequest *request) { handleStyleCSS(request); });
@@ -223,14 +251,26 @@ void CWifiManager::startServer() {
 
   server->on("/api", HTTP_GET, [this](AsyncWebServerRequest *request) { handleRestAPI_Status(request); });
 
+  // Captive portal: in setup mode every name resolves here, and whatever page a phone or laptop
+  // probes for leads to the WiFi settings
+  server->onNotFound([this](AsyncWebServerRequest *request) {
+    if (isApMode()) {
+      request->redirect(String("http://") + WiFi.softAPIP().toString() + "/wifi");
+    } else {
+      request->send(404, "text/plain", "Not found");
+    }
+  });
+
   server->begin();
 
   // OTA at /update
   ElegantOTA.begin(server);
   ElegantOTA.onStart([this]() {
+    otaActive = true;
     if (device) device->showMessage("Updating firmware", 120000);
   });
   ElegantOTA.onEnd([this](bool success) {
+    otaActive = false;
     if (device) device->showMessage(success ? "Update done, rebooting" : "Update failed", 5000);
   });
 }
@@ -238,6 +278,12 @@ void CWifiManager::startServer() {
 void CWifiManager::loop() {
 
   ElegantOTA.loop();
+  if (dns) {
+    dns->processNextRequest();
+  }
+  #ifdef MQTT
+  mqtt.loop();
+  #endif
 
   if (rebootNeeded && millis() - tMillis > 300) {
     Log.noticeln("Rebooting...");
@@ -272,7 +318,8 @@ void CWifiManager::loop() {
       device->setRssi(WiFi.RSSI());
     }
 
-    if (isApMode() && strlen(configuration.wifiSsid)) {
+    // Set to sleep, the device sleeps instead and retries the network when it wakes
+    if (isApMode() && strlen(configuration.wifiSsid) && !sleepEnabled()) {
       if (WiFi.softAPgetStationNum() > 0) {
         tsAPReboot = millis();
       } else if (millis() - tsAPReboot > AP_REBOOT_IDLE_MS) {
@@ -289,7 +336,11 @@ void CWifiManager::loop() {
       if (++wifiRetries > 1) {
         Log.warningln("Failed to find previous AP (wifi status %i), create an AP instead", WiFi.status());
         strcpy(SSID, "");
+        #ifdef ESP8266
+        WiFi.disconnect();
+        #else
         WiFi.disconnect(false, true);
+        #endif
         connect();
       } else {
         Log.warningln("Can't find previous AP (wifi status %i) trying again attempt: %i", WiFi.status(), wifiRetries);
@@ -326,7 +377,7 @@ void CWifiManager::handleRoot(AsyncWebServerRequest *request) {
 
   String currentTimeStr = "not synchronized";
   struct tm timeinfo;
-  if (CONFIG_isTimeSynced() && getLocalTime(&timeinfo, 0)) {
+  if (CONFIG_getLocalTime(&timeinfo)) {
     char timeBuf[64];
     strftime(timeBuf, sizeof(timeBuf), "%A, %B %d %Y %I:%M %p", &timeinfo);
     currentTimeStr = timeBuf;
@@ -334,18 +385,47 @@ void CWifiManager::handleRoot(AsyncWebServerRequest *request) {
 
   unsigned long sec = CONFIG_getUpTime() / 1000;
 
+  String timeRows;
+  #ifdef DEEP_SLEEP
+  timeRows = "<br/><label>Deep sleep <kbd>";
+  if (!configuration.deepSleepDurationSec) {
+    timeRows += "off</kbd>";
+  } else {
+    char duration[16];
+    CONFIG_formatDuration(configuration.deepSleepDurationSec, duration, sizeof(duration));
+    timeRows += String("every ") + duration + "</kbd> <small>"
+      + (mqtt.isEnabled() ? "kept awake while this page is open" : "not while MQTT is off") + "</small>";
+  }
+  timeRows += "</label>";
+  #endif
+
+  char row[96];
+  String systemRows;
+  #ifdef BATTERY
+  snprintf(row, sizeof(row), "<label>Battery <kbd>%.2f V</kbd></label><br/>", device->getBatteryVoltage());
+  systemRows += row;
+  #endif
+  snprintf(row, sizeof(row), "<label>Heap <kbd>%u / %u KB free</kbd></label>",
+    (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(CONFIG_getHeapSize() / 1024));
+  systemRows += row;
+  if (CONFIG_getPsramSize()) {
+    snprintf(row, sizeof(row), "<br/><label>PSRAM <kbd>%u / %u KB free</kbd></label>",
+      (unsigned)(CONFIG_getFreePsram() / 1024), (unsigned)(CONFIG_getPsramSize() / 1024));
+    systemRows += row;
+  }
+
   AsyncResponseStream *response = request->beginResponseStream("text/html; charset=UTF-8", 6144);
   printHTMLTop(response);
-  response->printf(htmlMain,
+  response->printf_P(htmlMain,
     deviceStateToString(device->getState()),
     isApMode() ? "Access point" : "Network", net.ssid,
     net.ip,
     isApMode() ? 0 : WiFi.RSSI(), isApMode() ? 0 : dBmtoPercentage(WiFi.RSSI()),
     currentTimeStr.c_str(),
     (unsigned)(sec / 86400), (unsigned)((sec / 3600) % 24), (unsigned)((sec / 60) % 60), (unsigned)(sec % 60),
-    device->getBatteryVoltage(),
-    (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(ESP.getHeapSize() / 1024),
-    (unsigned)(ESP.getFreePsram() / 1024), (unsigned)(ESP.getPsramSize() / 1024)
+    timeRows.c_str(),
+    (int)I2C_SDA, (int)I2C_SCL,
+    systemRows.c_str()
   );
   printHTMLBottom(response);
   request->send(response);
@@ -391,10 +471,32 @@ void CWifiManager::handleWifi(AsyncWebServerRequest *request) {
     }
     AsyncResponseStream *response = request->beginResponseStream("text/html; charset=UTF-8", 4096);
     printHTMLTop(response);
-    response->printf(htmlWifi, configuration.wifiSsid, wifiPowerOptions.c_str());
+    response->printf_P(htmlWifi, configuration.wifiSsid, wifiPowerOptions.c_str());
     printHTMLBottom(response);
     request->send(response);
   }
+}
+
+// <option>s of a preset list of durations (0 = off), plus value if it isn't one of them (config import)
+static String durationOptions(const uint16_t *presets, uint8_t count, uint16_t value) {
+  String options;
+  bool listed = false;
+  for (uint8_t i = 0; i <= count; i++) {
+    uint16_t sec;
+    if (i < count) {
+      sec = presets[i];
+    } else if (!listed) {
+      sec = value;
+    } else {
+      break;
+    }
+    bool selected = sec == value;
+    listed |= selected;
+    char label[16];
+    CONFIG_formatDuration(sec, label, sizeof(label));
+    options += String("<option value='") + sec + "'" + (selected ? " selected" : "") + ">" + label + "</option>";
+  }
+  return options;
 }
 
 void CWifiManager::handleDevice(AsyncWebServerRequest *request) {
@@ -413,7 +515,7 @@ void CWifiManager::handleDevice(AsyncWebServerRequest *request) {
       if (newOffset != configuration.gmtOffset_sec) {
         configuration.gmtOffset_sec = newOffset;
         Log.infoln("Timezone offset set to: %l", configuration.gmtOffset_sec);
-        configTzTime(CONFIG_getTzString(configuration.gmtOffset_sec), configuration.ntpServer);
+        CONFIG_applyTimezone();
       }
     }
 
@@ -444,6 +546,17 @@ void CWifiManager::handleDevice(AsyncWebServerRequest *request) {
     }
     #endif
 
+    #ifdef DEEP_SLEEP
+    if (request->hasArg("deepSleepDurationSec")) {
+      long sec = request->arg("deepSleepDurationSec").toInt();
+      if (CONFIG_isValidSleep(sec) && sec != configuration.deepSleepDurationSec) {
+        configuration.deepSleepDurationSec = sec;
+        Log.infoln("Deep sleep: %u s", configuration.deepSleepDurationSec);
+        mqtt.reconfigure();   // Discovery again: entities expire with the sleep duration
+      }
+    }
+    #endif
+
     EEPROM_saveConfig();
     device->configChanged();  // Name and clock on screen
 
@@ -466,31 +579,6 @@ void CWifiManager::handleDevice(AsyncWebServerRequest *request) {
       tzOptions += "</option>";
     }
 
-    int brightness = 0, brightnessMin = 0;
-    #ifdef SCREEN
-    brightness = configuration.screenBrightness;
-    brightnessMin = SCREEN_MIN_BRIGHTNESS;
-    #endif
-
-    // Screen saver presets, plus the current value if it was set to something else (config import)
-    String saverOptions;
-    bool saverListed = false;
-    for (uint8_t i = 0; i <= SCREEN_SAVER_PRESET_COUNT; i++) {
-      uint16_t sec;
-      if (i < SCREEN_SAVER_PRESET_COUNT) {
-        sec = SCREEN_SAVER_PRESETS[i];
-      } else if (!saverListed) {
-        sec = configuration.screenSaverSec;
-      } else {
-        break;
-      }
-      bool selected = sec == configuration.screenSaverSec;
-      saverListed |= selected;
-      char label[16];
-      CONFIG_formatDuration(sec, label, sizeof(label));
-      saverOptions += String("<option value='") + sec + "'" + (selected ? " selected" : "") + ">" + label + "</option>";
-    }
-
     // Detected sensors, as a list
     String sensorList;
     #ifdef SENSORS
@@ -506,15 +594,34 @@ void CWifiManager::handleDevice(AsyncWebServerRequest *request) {
 
     AsyncResponseStream *response = request->beginResponseStream("text/html; charset=UTF-8", 8192);
     printHTMLTop(response);
-    response->printf(htmlDevice,
+    response->printf_P(htmlDeviceTop,
       BOARD_NAME,
       CONFIG_getChipModel().c_str(), (unsigned)CONFIG_getChipRevision(),
-      (unsigned)(CONFIG_getFlashChipSize() / (1024 * 1024)), (unsigned)(ESP.getPsramSize() / (1024 * 1024)),
+      (unsigned)(CONFIG_getFlashChipSize() / (1024 * 1024)), (unsigned)(CONFIG_getPsramSize() / (1024 * 1024)),
       WiFi.macAddress().c_str(),
-      configuration.name, tzOptions.c_str(),
-      brightnessMin, brightness, brightness, saverOptions.c_str(),
-      configuration.buzzerVolume, configuration.buzzerVolume,
-      sensorList.c_str(), (unsigned)configuration.ina219ShuntMilliOhm, (unsigned)configuration.ina3221ShuntMilliOhm,
+      configuration.name, tzOptions.c_str());
+    #ifdef SCREEN
+    response->printf_P(htmlDeviceScreen, SCREEN_MIN_BRIGHTNESS, configuration.screenBrightness, configuration.screenBrightness,
+      durationOptions(SCREEN_SAVER_PRESETS, SCREEN_SAVER_PRESET_COUNT, configuration.screenSaverSec).c_str());
+    #endif
+    #ifdef BUZZER
+    response->printf_P(htmlDeviceSound, configuration.buzzerVolume, configuration.buzzerVolume);
+    #endif
+    #ifdef DEEP_SLEEP
+    response->printf_P(htmlDeviceSleep,
+      durationOptions(SLEEP_PRESETS, SLEEP_PRESET_COUNT, configuration.deepSleepDurationSec).c_str(),
+      mqtt.isEnabled() ? "" : "<b>Needs an MQTT server (MQTT page): without one the device stays awake.</b>",
+      (CMqttManager::baseTopic() + "/config").c_str(),
+      #ifdef ESP8266
+      "Waking needs GPIO16 (D0) wired to RST."
+      #else
+      ""
+      #endif
+      );
+    #endif
+    response->printf_P(htmlDeviceBottom,
+      sensorList.c_str(), (int)I2C_SDA, (int)I2C_SCL,
+      (unsigned)configuration.ina219ShuntMilliOhm, (unsigned)configuration.ina3221ShuntMilliOhm,
       configuration.name);
     printHTMLBottom(response);
     request->send(response);
@@ -560,7 +667,9 @@ void CWifiManager::fillStatusJson(JsonDocument &json) {
     json["wifi_rssi"] = WiFi.RSSI();
     json["wifi_percent"] = dBmtoPercentage(WiFi.RSSI());
   }
+  #ifdef BATTERY
   json["battery_v"] = device->getBatteryVoltage();
+  #endif
   JsonArray sensors = json["sensors"].to<JsonArray>();
   #ifdef SENSORS
   device->getSensors().forEach([&sensors](const CSensor &s) {
@@ -576,9 +685,14 @@ void CWifiManager::fillStatusJson(JsonDocument &json) {
     m["base_topic"] = CMqttManager::baseTopic();
   }
   #endif
+  #ifdef DEEP_SLEEP
+  json["deep_sleep_sec"] = configuration.deepSleepDurationSec;
+  #endif
   json["uptime_millis"] = CONFIG_getUpTime();
   json["heap_free"] = ESP.getFreeHeap();
-  json["psram_free"] = ESP.getFreePsram();
+  if (CONFIG_getPsramSize()) {
+    json["psram_free"] = CONFIG_getFreePsram();
+  }
   json["time_synced"] = CONFIG_isTimeSynced();
   if (CONFIG_isTimeSynced()) {
     time_t now;
@@ -617,7 +731,12 @@ void CWifiManager::handleRestAPI_Config(AsyncWebServerRequest *request) {
   configJson["screenBrightness"] = configuration.screenBrightness;
   configJson["screenSaverSec"] = configuration.screenSaverSec;
   #endif
+  #ifdef BUZZER
   configJson["buzzerVolume"] = configuration.buzzerVolume;
+  #endif
+  #ifdef DEEP_SLEEP
+  configJson["deepSleepDurationSec"] = configuration.deepSleepDurationSec;
+  #endif
   configJson["ina219ShuntMilliOhm"] = configuration.ina219ShuntMilliOhm;
   configJson["ina3221ShuntMilliOhm"] = configuration.ina3221ShuntMilliOhm;
 
@@ -640,18 +759,64 @@ void CWifiManager::handleStyleCSS(AsyncWebServerRequest *request) {
   Log.traceln("handleStyleCSS");
   // Served from flash as is; the browser may cache it for a day
   AsyncWebServerResponse *response = request->beginResponse(200, "text/css; charset=UTF-8",
-    (const uint8_t *)cssPico, strlen(cssPico));
+    (const uint8_t *)cssPico, strlen_P(cssPico));
   response->addHeader("Cache-Control", "max-age=86400");
   request->send(response);
 }
 
 bool CWifiManager::isApMode() {
-  return WiFi.getMode() == WIFI_AP || WiFi.getMode() == WIFI_MODE_APSTA;
+  return WiFi.getMode() == WIFI_AP || WiFi.getMode() == WIFI_AP_STA;
 }
+
+bool CWifiManager::sleepEnabled() {
+  #ifdef DEEP_SLEEP
+  return configuration.deepSleepDurationSec && mqtt.isEnabled();
+  #else
+  return false;
+  #endif
+}
+
+#ifdef DEEP_SLEEP
+bool CWifiManager::isSleepDue() {
+  if (!sleepEnabled() || rebootNeeded || otaActive) {
+    return false;   // Without MQTT nothing would report the readings: stays awake
+  }
+  const unsigned long now = millis();
+  // After power on or a reset there's a minute to reach the web page; a wake goes straight on
+  const unsigned long minAwake = CONFIG_wokeFromDeepSleep() ? 0 : SLEEP_AWAKE_AFTER_RESET_MS;
+  if (now < minAwake) {
+    return false;
+  }
+  const unsigned long tsWeb = tsWebActivity;
+  if (tsWeb && now - tsWeb < SLEEP_WEB_HOLD_MS) {
+    return false;
+  }
+  if (isApMode() && (!strlen(configuration.wifiSsid) || WiFi.softAPgetStationNum() > 0)) {
+    return false;   // Being set up
+  }
+  if (mqtt.hasReported()) {
+    return true;
+  }
+  if (now - minAwake > SLEEP_MAX_AWAKE_MS) {
+    Log.warningln("Not reported in %u s (WiFi %s, MQTT: %s), sleeping anyway", (unsigned)(SLEEP_MAX_AWAKE_MS / 1000),
+      isApMode() ? "not found" : WiFi.status() == WL_CONNECTED ? "connected" : "connecting",
+      CMqttManager::stateText(mqtt.getStateCode()));
+    return true;
+  }
+  return false;
+}
+
+void CWifiManager::prepareSleep() {
+  mqtt.stop(1000, false);
+  delay(100);   // Lets the DISCONNECT go out: without it the broker would publish the last will ("offline")
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}
+#endif
 
 void CWifiManager::printHTMLTop(Print *p) {
   unsigned long sec = CONFIG_getUpTime() / 1000;
-  p->printf(htmlTop,
+  p->printf_P(htmlTop,
     configuration.name,
     isApMode() ? softAP_SSID : SSID, isApMode() ? 100 : dBmtoPercentage(WiFi.RSSI()),
     mqttStatusHtml().c_str(),
@@ -661,7 +826,7 @@ void CWifiManager::printHTMLTop(Print *p) {
 }
 
 void CWifiManager::printHTMLBottom(Print *p) {
-  p->printf(htmlBottom, VERSION);
+  p->printf_P(htmlBottom, VERSION);
 }
 
 // Applies a configuration import (POST /config). Works on a copy and commits only if the whole request is valid.
@@ -720,6 +885,17 @@ bool CWifiManager::updateConfigFromJson(JsonDocument jsonObj, String *error) {
       return false;
     }
     c.screenSaverSec = sec;
+  }
+  #endif
+
+  #ifdef DEEP_SLEEP
+  if (!jsonObj["deepSleepDurationSec"].isNull()) {
+    long sec = jsonObj["deepSleepDurationSec"].as<long>();
+    if (!CONFIG_isValidSleep(sec)) {
+      if (error) *error = "deepSleepDurationSec must be 0 (off) or " + String(SLEEP_MIN_SEC) + " to " + String(SLEEP_MAX_SEC);
+      return false;
+    }
+    c.deepSleepDurationSec = sec;
   }
   #endif
 
@@ -872,7 +1048,7 @@ void CWifiManager::handleMqtt(AsyncWebServerRequest *request) {
 
   AsyncResponseStream *response = request->beginResponseStream("text/html; charset=UTF-8", 8192);
   printHTMLTop(response);
-  response->printf(htmlMqtt,
+  response->printf_P(htmlMqtt,
     mqtt.isConnected() ? "✅" : (mqtt.isEnabled() ? "❌" : "⏸️"), state.c_str(),
     configuration.mqttServer, (unsigned)configuration.mqttPort, configuration.mqttUser,
     strlen(configuration.mqttPassword) ? "saved - leave blank to keep" : "none",
@@ -909,7 +1085,7 @@ void CWifiManager::applyConfigFromMqtt(JsonDocument &json) {
     mqtt.reconfigure();
   }
   if (before.gmtOffset_sec != configuration.gmtOffset_sec || strcmp(before.ntpServer, configuration.ntpServer)) {
-    configTzTime(CONFIG_getTzString(configuration.gmtOffset_sec), configuration.ntpServer);
+    CONFIG_applyTimezone();
   }
   device->configChanged();
 }

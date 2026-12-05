@@ -51,7 +51,7 @@ bool CBME68x::identify(uint8_t address) {
   return I2C_readReg8(address, REG_CHIP_ID, id) && id == CHIP_ID;
 }
 
-static uint16_t u16(uint8_t msb, uint8_t lsb) { return ((uint16_t)msb << 8) | lsb; }
+static uint16_t word16(uint8_t msb, uint8_t lsb) { return ((uint16_t)msb << 8) | lsb; }
 
 bool CBME68x::readCalibration() {
   const uint8_t addr = getAddress();
@@ -61,18 +61,18 @@ bool CBME68x::readCalibration() {
     return false;
   }
   // Offsets into c[] as in the Bosch API: 0x8A.. at 0, 0xE1.. at 23, 0x00.. at 37
-  T1 = u16(c[32], c[31]);
-  T2 = (int16_t)u16(c[1], c[0]);
+  T1 = word16(c[32], c[31]);
+  T2 = (int16_t)word16(c[1], c[0]);
   T3 = (int8_t)c[2];
-  P1 = u16(c[5], c[4]);
-  P2 = (int16_t)u16(c[7], c[6]);
+  P1 = word16(c[5], c[4]);
+  P2 = (int16_t)word16(c[7], c[6]);
   P3 = (int8_t)c[8];
-  P4 = (int16_t)u16(c[11], c[10]);
-  P5 = (int16_t)u16(c[13], c[12]);
+  P4 = (int16_t)word16(c[11], c[10]);
+  P5 = (int16_t)word16(c[13], c[12]);
   P6 = (int8_t)c[15];
   P7 = (int8_t)c[14];
-  P8 = (int16_t)u16(c[19], c[18]);
-  P9 = (int16_t)u16(c[21], c[20]);
+  P8 = (int16_t)word16(c[19], c[18]);
+  P9 = (int16_t)word16(c[21], c[20]);
   P10 = c[22];
   H1 = ((uint16_t)c[25] << 4) | (c[24] & 0x0F);
   H2 = ((uint16_t)c[23] << 4) | (c[24] >> 4);
@@ -82,7 +82,7 @@ bool CBME68x::readCalibration() {
   H6 = c[29];
   H7 = (int8_t)c[30];
   GH1 = (int8_t)c[35];
-  GH2 = (int16_t)u16(c[34], c[33]);
+  GH2 = (int16_t)word16(c[34], c[33]);
   GH3 = (int8_t)c[36];
   resHeatVal = (int8_t)c[37];
   resHeatRange = (c[39] & 0x30) >> 4;

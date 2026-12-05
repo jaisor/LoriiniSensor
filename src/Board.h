@@ -50,6 +50,44 @@
 
   // Free GPIOs on the extension header: 2, 3, 17, 18 (plus the I2C bus above)
 
+#elif defined(HEADLESS)
+
+  // Any ESP32 / ESP8266 board without a screen (the headless environments in platformio.ini): no
+  // buttons, buzzer, battery or power latch, only the I2C bus for the sensors. It is on the board's
+  // default pins unless I2C_SDA / I2C_SCL are set as build flags:
+  //   ESP32 DevKit 21 / 22, ESP32-C3 and ESP32-S3 DevKits 8 / 9, XIAO ESP32C3 D4 / D5 (6 / 7),
+  //   XIAO ESP32S3 D4 / D5 (5 / 6), XIAO ESP32C6 D4 / D5 (22 / 23), ESP8266 D2 / D1 (4 / 5)
+
+  #ifndef BOARD_NAME
+    #if defined(ARDUINO_XIAO_ESP32C3)
+      #define BOARD_NAME "Seeed XIAO ESP32C3"
+    #elif defined(ARDUINO_XIAO_ESP32S3)
+      #define BOARD_NAME "Seeed XIAO ESP32S3"
+    #elif defined(ARDUINO_XIAO_ESP32C6)
+      #define BOARD_NAME "Seeed XIAO ESP32C6"
+    #elif defined(ARDUINO_XIAO_ESP32C5)
+      #define BOARD_NAME "Seeed XIAO ESP32C5"
+    #elif defined(ESP8266)
+      #define BOARD_NAME "ESP8266"
+    #elif defined(CONFIG_IDF_TARGET_ESP32C3)
+      #define BOARD_NAME "ESP32-C3"
+    #elif defined(CONFIG_IDF_TARGET_ESP32S3)
+      #define BOARD_NAME "ESP32-S3"
+    #elif defined(CONFIG_IDF_TARGET_ESP32C6)
+      #define BOARD_NAME "ESP32-C6"
+    #else
+      #define BOARD_NAME "ESP32"
+    #endif
+  #endif
+
+  #ifndef I2C_SDA
+    #define I2C_SDA SDA
+  #endif
+  #ifndef I2C_SCL
+    #define I2C_SCL SCL
+  #endif
+  #define I2C_HZ 100000   // Standard mode: sensor breakouts on longer wires
+
 #else
-  #error "Unknown board - define WAVESHARE_ESP32S3_TOUCH_LCD_169 (see platformio.ini) or add a pin map here"
+  #error "Unknown board - define WAVESHARE_ESP32S3_TOUCH_LCD_169 or HEADLESS (see platformio.ini) or add a pin map here"
 #endif
