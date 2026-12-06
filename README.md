@@ -36,8 +36,8 @@ They have no screen, buttons or buzzer: everything is done on the web UI, and th
 | Environment | Board | SDA | SCL |
 |---|---|---|---|
 | `esp32` | ESP32 DevKit (ESP-WROOM-32), 4MB | GPIO 21 | GPIO 22 |
-| `esp32c3` | ESP32-C3 DevKitM-1 and other C3 boards with a USB-UART bridge chip, 4MB | GPIO 8 | GPIO 9 |
-| `esp32c3_usb` | ESP32-C3 SuperMini and other C3 boards whose USB port is the chip's own, 4MB | GPIO 8 | GPIO 9 |
+| `esp32c3` | ESP32-C3 DevKitM-1 and other C3 boards with a USB-UART bridge chip, 4MB | GPIO 7 | GPIO 6 |
+| `esp32c3_usb` | ESP32-C3 SuperMini and other C3 boards whose USB port is the chip's own, 4MB | GPIO 7 | GPIO 6 |
 | `esp32s3` | ESP32-S3 DevKitC-1 and similar, 4MB or more | GPIO 8 | GPIO 9 |
 | `xiao_esp32c3` | Seeed XIAO ESP32C3 | D4 (GPIO 6) | D5 (GPIO 7) |
 | `xiao_esp32s3` | Seeed XIAO ESP32S3 (and Sense) | D4 (GPIO 5) | D5 (GPIO 6) |
