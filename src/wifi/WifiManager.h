@@ -76,6 +76,9 @@ private:
   DNSServer *dns = nullptr;    // Captive portal, while running the soft AP
   std::atomic<unsigned long> tsWebActivity{0};   // Last web request (web server task)
   std::atomic<bool> otaActive{false};
+  #if defined(DEEP_SLEEP) && defined(SENSORS)
+  bool noSensorsHold = false;   // Kept awake for want of sensors, logged once
+  #endif
 
   JsonDocument deviceJson;
 
@@ -123,7 +126,8 @@ public:
   bool isRebootNeeded() const { return rebootNeeded; }
 
   #ifdef DEEP_SLEEP
-  // Time to sleep: reported over MQTT (or given up on that), nobody on the web pages, not in setup mode
+  // Time to sleep: reported over MQTT (or given up on that), nobody on the web pages, not in setup mode,
+  // and a sensor found
   bool isSleepDue();
   void prepareSleep();   // Disconnects MQTT (without "offline") and switches WiFi off
   #endif

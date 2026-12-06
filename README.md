@@ -77,6 +77,7 @@ It needs an MQTT server: without one the device has nothing to report to and sta
 - for a minute after power on or a reset (not after a wake), so the web page can be reached;
 - for two minutes after any web request: the status page, which refreshes every second, keeps it awake while open;
 - while in setup mode (the access point) with someone connected, or no network configured;
+- while no sensors are found: it keeps looking for one (every 5 seconds) and sleeps once one is found and reported;
 - during an OTA update.
 
 If the network or the broker can't be reached within a minute it sleeps anyway and tries again at the next wake.

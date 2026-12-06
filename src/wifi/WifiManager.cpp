@@ -604,8 +604,13 @@ void CWifiManager::handleRoot(AsyncWebServerRequest *request) {
   } else {
     char duration[16];
     CONFIG_formatDuration(configuration.deepSleepDurationSec, duration, sizeof(duration));
-    timeRows += String("every ") + duration + "</kbd> <small>"
-      + (mqtt.isEnabled() ? "kept awake while this page is open" : "not while MQTT is off") + "</small>";
+    const char *note = mqtt.isEnabled() ? "kept awake while this page is open" : "not while MQTT is off";
+    #ifdef SENSORS
+    if (mqtt.isEnabled() && !device->getSensors().getCount()) {
+      note = "not while no sensors are found";
+    }
+    #endif
+    timeRows += String("every ") + duration + "</kbd> <small>" + note + "</small>";
   }
   timeRows += "</label>";
   #endif
@@ -1083,6 +1088,21 @@ bool CWifiManager::isSleepDue() {
   if (isApMode() && (!strlen(configuration.wifiSsid) || WiFi.softAPgetStationNum() > 0)) {
     return false;   // Being set up
   }
+  #ifdef SENSORS
+  // Nothing to report: stays awake, scanning for a sensor to be plugged in, rather than waking only to
+  // find none again. Before the timeout below too, which would otherwise sleep anyway.
+  if (device && !device->getSensors().getCount()) {
+    if (!noSensorsHold) {
+      noSensorsHold = true;
+      Log.noticeln("No sensors found: staying awake until one is");
+    }
+    return false;
+  }
+  if (noSensorsHold) {
+    noSensorsHold = false;
+    Log.noticeln("Sensor found: deep sleep resumes once it's reported");
+  }
+  #endif
   if (mqtt.hasReported()) {
     return true;
   }
