@@ -133,8 +133,13 @@ const char htmlWifi[] PROGMEM = R"=====(
       <form method='POST' action='wifi' enctype='application/x-www-form-urlencoded' delay='10000'>
         <fieldset>
           <label>
+            Networks nearby
+            <select id='nets' disabled><option value=''>Scanning...</option></select>
+            <sub><small><span id='scanNote'>Pick one, or type the name below</span> <a href='#' id='rescan'>Scan again</a></small></sub>
+          </label>
+          <label>
             Access point name (SSID)
-            <input type='text' id='ssid' name='ssid' value='%s'>
+            <input type='text' id='ssid' name='ssid' value='%s' autocomplete='off'>
           </label>
           <label>WPA2 password
             <input type='password' id='pass' name='password' minlength='8' maxlength='62' autocomplete='off' required>
@@ -149,6 +154,66 @@ const char htmlWifi[] PROGMEM = R"=====(
         </fieldset>
         <button type='submit' value='Submit'>Connect...</button>
       </form>
+      <script>
+        (function () {
+          var nets = document.getElementById('nets'), ssid = document.getElementById('ssid'),
+            pass = document.getElementById('pass'), note = document.getElementById('scanNote'), polls = 0, timer;
+          function bars(rssi) {
+            var n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
+            return '▂▄▆█'.slice(0, n);
+          }
+          // An open network has no password; anything else needs a WPA2 one
+          function needPassword(need) {
+            pass.required = need;
+            if (need) { pass.setAttribute('minlength', '8'); } else { pass.removeAttribute('minlength'); }
+          }
+          function match() {
+            nets.value = ssid.value;
+            if (nets.selectedIndex < 0) { nets.selectedIndex = 0; }
+          }
+          function fill(list) {
+            nets.textContent = '';
+            nets.add(new Option(list.length ? 'Choose a network (' + list.length + ' found)' : 'No networks found', ''));
+            list.forEach(function (n) {
+              var o = new Option(n.ssid + ' · ' + bars(n.rssi) + ' ' + n.rssi + ' dBm' + (n.open ? ' · open' : ''), n.ssid);
+              o.setAttribute('data-open', n.open ? '1' : '');
+              nets.add(o);
+            });
+            nets.disabled = !list.length;
+            match();
+          }
+          function load(refresh) {
+            clearTimeout(timer);
+            fetch('wifi/scan' + (refresh ? '?refresh=1' : ''), { cache: 'no-store' })
+              .then(function (r) { return r.json(); })
+              .then(function (d) {
+                if (d.networks.length || !d.scanning) { fill(d.networks); }
+                if (d.scanning && ++polls < 20) {
+                  note.textContent = 'Scanning...';
+                  timer = setTimeout(load, 1500);
+                } else {
+                  polls = 0;
+                  note.textContent = 'Pick one, or type the name below';
+                }
+              })
+              .catch(function () { note.textContent = 'Scan failed'; polls = 0; });
+          }
+          nets.addEventListener('change', function () {
+            if (!nets.value) { return; }
+            ssid.value = nets.value;
+            var open = nets.options[nets.selectedIndex].getAttribute('data-open') === '1';
+            needPassword(!open);
+            if (!open) { pass.focus(); }
+          });
+          ssid.addEventListener('input', function () { match(); needPassword(true); });
+          document.getElementById('rescan').addEventListener('click', function (e) {
+            e.preventDefault();
+            polls = 0;
+            load(true);
+          });
+          load(false);
+        })();
+      </script>
 )=====";
 
 // board, chip model, revision, flash MB, PSRAM MB, MAC, name, timezone options; then the optional parts

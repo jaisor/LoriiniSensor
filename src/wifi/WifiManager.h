@@ -6,6 +6,9 @@
 #include <ArduinoJson.h>
 #include <Print.h>
 #include <atomic>
+#ifndef ESP8266
+  #include <mutex>
+#endif
 
 #include "Configuration.h"
 #include "Device.h"
@@ -14,6 +17,8 @@
 #endif
 
 int dBmtoPercentage(int dBm);   // 0-100 from RSSI
+
+#define WIFI_SCAN_MAX 20   // Networks listed on the WiFi page
 
 typedef enum {
   WF_CONNECTING = 0,
@@ -43,6 +48,28 @@ private:
   #ifdef ESP8266
   WiFiEventHandler staDisconnectedHandler;    // Keeps the handler registered
   #endif
+
+  // Networks nearby, for the WiFi page: /wifi/scan (web task) asks, loop() scans
+  struct wifi_network_t {
+    char ssid[33];
+    int8_t rssi;
+    bool open;
+  };
+  wifi_network_t scanResults[WIFI_SCAN_MAX];   // Strongest first, one per SSID
+  uint8_t scanCount = 0;
+  unsigned long tsScan = 0;                    // When the results were taken, 0 = never
+  unsigned long tsScanStart = 0;
+  std::atomic<bool> scanRequested{false};
+  std::atomic<bool> scanRunning{false};
+  #ifdef ESP8266
+  // A single thread: the web server's callbacks run between loop() calls, never during one
+  struct no_lock_t { void lock() {} void unlock() {} };
+  no_lock_t scanLock;
+  #else
+  std::mutex scanLock;                         // scanResults, scanCount, tsScan
+  #endif
+  void scanLoop();
+  void handleWifiScan(AsyncWebServerRequest *request);
 
   AsyncWebServer* server;
   bool serverStarted = false;  // Routes are registered once; the server stays up across WiFi drops

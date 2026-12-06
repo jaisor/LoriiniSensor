@@ -108,7 +108,8 @@ networks are refused.
 | Route | |
 |---|---|
 | `/` | Sensor dashboard (below), then status: network, time, deep sleep, battery, memory |
-| `/wifi` | Network and transmit power (saves and reboots) |
+| `/wifi` | Network and transmit power (saves and reboots); lists the networks nearby to pick from |
+| `/wifi/scan` | Networks nearby as JSON (`?refresh` scans again) |
 | `/device` | Name, timezone, screen brightness, screen saver, button sounds volume (Waveshare) or deep sleep (headless), detected sensors and shunt resistors (applied live), config export/import, reboot, factory reset |
 | `/mqtt` | MQTT broker, base topic, Home Assistant discovery and publish interval (applied live), connection status, topic list |
 | `/update` | OTA firmware update (ElegantOTA) |

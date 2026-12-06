@@ -14,6 +14,8 @@
 #define RSSI_UPDATE_MS 5000
 #define AP_REBOOT_IDLE_MS 60000      // In AP mode with a network configured, reboot to retry it after this long without clients
 #define DNS_PORT 53
+#define WIFI_SCAN_MAX_AGE_MS 30000   // The WiFi page asks for a new scan when the last one is older
+#define WIFI_SCAN_TIMEOUT_MS 15000   // A scan that hasn't finished by then is given up on
 // Transmit power (0.25 dBm steps) to retry at when authentication fails: many ESP32-C3 boards (the C3 SuperMini
 // especially) distort their signal at high power and fail the handshake with a correct password
 #define WIFI_STEP_DOWN_POWER 34      // 8.5 dBm
@@ -22,6 +24,23 @@
 // (wifi_err_reason_t) and the ESP8266 SDK: AUTH_EXPIRE, 4WAY_HANDSHAKE_TIMEOUT, AUTH_FAIL, HANDSHAKE_TIMEOUT
 static bool isAuthFailure(uint8_t reason) {
   return reason == 2 || reason == 15 || reason == 202 || reason == 204;
+}
+
+// For text from outside (network names from a scan) printed into a page or an attribute
+static String htmlEscape(const char *text) {
+  String out;
+  out.reserve(strlen(text) + 8);
+  for (const char *c = text; *c; c++) {
+    switch (*c) {
+      case '&': out += F("&amp;"); break;
+      case '<': out += F("&lt;"); break;
+      case '>': out += F("&gt;"); break;
+      case '"': out += F("&quot;"); break;
+      case '\'': out += F("&#39;"); break;
+      default: out += *c;
+    }
+  }
+  return out;
 }
 
 // Stops joining the network, and the core's own reconnecting, before joining again or starting the AP
@@ -259,6 +278,8 @@ void CWifiManager::startServer() {
   });
   server->on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest *request){ request->send(404); });
 
+  // Before /wifi, whose handler also matches the paths under it
+  server->on("/wifi/scan", HTTP_GET, [this](AsyncWebServerRequest *request) { handleWifiScan(request); });
   server->on("/wifi", HTTP_GET | HTTP_POST, [this](AsyncWebServerRequest *request) { handleWifi(request); });
   server->on("/device", HTTP_GET | HTTP_POST, [this](AsyncWebServerRequest *request) { handleDevice(request); });
   #ifdef MQTT
@@ -330,6 +351,8 @@ void CWifiManager::loop() {
   #ifdef MQTT
   mqtt.loop();
   #endif
+
+  scanLoop();
 
   if (rebootNeeded && millis() - tMillis > 300) {
     Log.noticeln("Rebooting...");
@@ -436,6 +459,128 @@ void CWifiManager::loop() {
   }
 }
 
+template<typename L> struct scan_guard_t {
+  L &l;
+  explicit scan_guard_t(L &l) : l(l) { l.lock(); }
+  ~scan_guard_t() { l.unlock(); }
+};
+
+// Scans in the background (the radio leaves the network's channel for a few seconds) and keeps the
+// strongest access point of each network
+void CWifiManager::scanLoop() {
+  if (scanRunning) {
+    const int16_t n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING && millis() - tsScanStart < WIFI_SCAN_TIMEOUT_MS) {
+      return;
+    }
+    if (n >= 0) {
+      wifi_network_t found[WIFI_SCAN_MAX];
+      uint8_t count = 0;
+      for (int16_t i = 0; i < n; i++) {
+        const String ssid = WiFi.SSID(i);
+        if (!ssid.length()) {
+          continue;   // Hidden
+        }
+        const int8_t rssi = (int8_t)constrain(WiFi.RSSI(i), -128, 0);
+        // The same network's entry, else a free slot, else the weakest one if this is stronger
+        int16_t slot = -1;
+        for (uint8_t j = 0; j < count; j++) {
+          if (!strcmp(found[j].ssid, ssid.c_str())) {
+            slot = j;
+            break;
+          }
+        }
+        if (slot >= 0) {
+          if (rssi <= found[slot].rssi) {
+            continue;
+          }
+        } else if (count < WIFI_SCAN_MAX) {
+          slot = count++;
+        } else {
+          slot = 0;
+          for (uint8_t j = 1; j < count; j++) {
+            if (found[j].rssi < found[slot].rssi) slot = j;
+          }
+          if (rssi <= found[slot].rssi) {
+            continue;
+          }
+        }
+        strlcpy(found[slot].ssid, ssid.c_str(), sizeof(found[slot].ssid));
+        found[slot].rssi = rssi;
+        #ifdef ESP8266
+        found[slot].open = WiFi.encryptionType(i) == ENC_TYPE_NONE;
+        #else
+        found[slot].open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+        #endif
+      }
+      // Strongest first
+      for (uint8_t i = 1; i < count; i++) {
+        const wifi_network_t net = found[i];
+        int16_t j = i - 1;
+        for (; j >= 0 && found[j].rssi < net.rssi; j--) {
+          found[j + 1] = found[j];
+        }
+        found[j + 1] = net;
+      }
+      {
+        scan_guard_t<decltype(scanLock)> guard(scanLock);
+        memcpy(scanResults, found, sizeof(wifi_network_t) * count);
+        scanCount = count;
+        tsScan = millis();
+      }
+      Log.infoln("WiFi scan: %i access points, %u networks", n, count);
+    } else {
+      Log.warningln("WiFi scan failed (%i)", n);
+      scan_guard_t<decltype(scanLock)> guard(scanLock);
+      tsScan = millis();   // Keeps the last results; the page can ask again
+    }
+    WiFi.scanDelete();
+    scanRunning = false;
+    return;
+  }
+
+  if (scanRequested && !rebootNeeded) {
+    scanRequested = false;
+    tsScanStart = millis();
+    // Turns the station interface on if only the AP runs. Fails while joining a network.
+    const int16_t r = WiFi.scanNetworks(true);
+    if (r == WIFI_SCAN_RUNNING || r >= 0) {
+      scanRunning = true;
+    } else {
+      Log.warningln("WiFi scan didn't start (%i)", r);
+      scan_guard_t<decltype(scanLock)> guard(scanLock);
+      tsScan = millis();
+    }
+  }
+}
+
+// {"scanning": bool, "age_ms": of the results, "networks": [{"ssid", "rssi", "open"}]}, strongest first.
+// Starts a scan when the results are older than WIFI_SCAN_MAX_AGE_MS, or with ?refresh.
+void CWifiManager::handleWifiScan(AsyncWebServerRequest *request) {
+  JsonDocument json;
+  {
+    scan_guard_t<decltype(scanLock)> guard(scanLock);
+    if (request->hasParam("refresh") || !tsScan || millis() - tsScan > WIFI_SCAN_MAX_AGE_MS) {
+      if (!scanRunning) {
+        scanRequested = true;
+      }
+    }
+    json["age_ms"] = tsScan ? millis() - tsScan : 0;
+    JsonArray networks = json["networks"].to<JsonArray>();
+    for (uint8_t i = 0; i < scanCount; i++) {
+      JsonObject n = networks.add<JsonObject>();
+      n["ssid"] = scanResults[i].ssid;
+      n["rssi"] = scanResults[i].rssi;
+      n["open"] = scanResults[i].open;
+    }
+  }
+  json["scanning"] = scanRequested || scanRunning;
+  AsyncResponseStream *response = request->beginResponseStream("application/json");
+  response->addHeader("Cache-Control", "no-store");
+  serializeJson(json, *response);
+  request->send(response);
+}
+
 void CWifiManager::handleRoot(AsyncWebServerRequest *request) {
   Log.traceln("handleRoot");
 
@@ -508,7 +653,7 @@ void CWifiManager::handleWifi(AsyncWebServerRequest *request) {
 
     AsyncResponseStream *response = request->beginResponseStream("text/html; charset=UTF-8", 2048);
     printHTMLTop(response);
-    response->printf("<p>Connecting to '%s' ... see you on the other side!</p>", ssid.c_str());
+    response->printf("<p>Connecting to '%s' ... see you on the other side!</p>", htmlEscape(ssid.c_str()).c_str());
     printHTMLBottom(response);
     request->send(response);
 
@@ -540,7 +685,7 @@ void CWifiManager::handleWifi(AsyncWebServerRequest *request) {
     }
     AsyncResponseStream *response = request->beginResponseStream("text/html; charset=UTF-8", 4096);
     printHTMLTop(response);
-    response->printf_P(htmlWifi, configuration.wifiSsid, wifiPowerOptions.c_str());
+    response->printf_P(htmlWifi, htmlEscape(configuration.wifiSsid).c_str(), wifiPowerOptions.c_str());
     printHTMLBottom(response);
     request->send(response);
   }
