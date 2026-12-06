@@ -8,7 +8,7 @@ The same source also builds **headless** (`-D HEADLESS`) for boards without the 
 
 ```bash
 pio run                      # env waveshare_s3_lcd169 (the default)
-pio run -e xiao_esp32c3      # headless: esp32, esp32c3, esp32s3, xiao_esp32c3, xiao_esp32s3, xiao_esp32c6, xiao_esp32c5, esp8266
+pio run -e xiao_esp32c3      # headless: esp32, esp32c3, esp32c3_usb, esp32s3, xiao_esp32c3, xiao_esp32s3, xiao_esp32c6, xiao_esp32c5, esp8266
 pio run -t upload
 pio device monitor           # native USB CDC
 ```
