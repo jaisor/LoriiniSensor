@@ -145,6 +145,10 @@ const char htmlWifi[] PROGMEM = R"=====(
             <input type='password' id='pass' name='password' minlength='8' maxlength='62' autocomplete='off' required>
           </label>
           <label>
+            <input type='checkbox' role='switch' id='showPass'>
+            Show password
+          </label>
+          <label>
             WiFi Power
             <select id='wifiPower' name='wifiPower'>
               %s
@@ -210,6 +214,10 @@ const char htmlWifi[] PROGMEM = R"=====(
             e.preventDefault();
             polls = 0;
             load(true);
+          });
+          // No name: not sent with the form
+          document.getElementById('showPass').addEventListener('change', function () {
+            pass.type = this.checked ? 'text' : 'password';
           });
           load(false);
         })();
