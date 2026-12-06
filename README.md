@@ -93,8 +93,15 @@ With no network configured the device starts an access point and shows it on scr
 - SSID `LoriiniSensor_<chip id>`, password `password123`
 - open <http://192.168.4.1>, go to ⚙️ → **WiFi** and enter your network
 
-After it joins your network the screen shows the IP address of the web UI. If the network can't be found it falls
-back to the access point, and from there retries the network every minute while nobody is connected.
+After it joins your network the screen shows the IP address of the web UI. If it can't join the network within
+a minute it falls back to the access point, and from there retries the network every minute while nobody is
+connected.
+
+If joining fails authentication (`AUTH_FAIL` in the log) at more than 8.5 dBm, the device retries at 8.5 dBm and,
+if that works, keeps it as its transmit power (the WiFi page shows it). Many ESP32-C3 boards, the C3 SuperMini
+especially, can't complete the handshake at full power. If it fails at 8.5 dBm too, check the password (the log
+gives its length; up to 62 characters) and that the network allows WPA2 on 2.4 GHz: WPA/TKIP-only and WPA3-only
+networks are refused.
 
 ## Web UI
 

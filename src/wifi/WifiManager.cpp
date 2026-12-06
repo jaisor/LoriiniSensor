@@ -14,6 +14,24 @@
 #define RSSI_UPDATE_MS 5000
 #define AP_REBOOT_IDLE_MS 60000      // In AP mode with a network configured, reboot to retry it after this long without clients
 #define DNS_PORT 53
+// Transmit power (0.25 dBm steps) to retry at when authentication fails: many ESP32-C3 boards (the C3 SuperMini
+// especially) distort their signal at high power and fail the handshake with a correct password
+#define WIFI_STEP_DOWN_POWER 34      // 8.5 dBm
+
+// Disconnect reasons of a failed authentication / key handshake; the codes are the same in ESP-IDF
+// (wifi_err_reason_t) and the ESP8266 SDK: AUTH_EXPIRE, 4WAY_HANDSHAKE_TIMEOUT, AUTH_FAIL, HANDSHAKE_TIMEOUT
+static bool isAuthFailure(uint8_t reason) {
+  return reason == 2 || reason == 15 || reason == 202 || reason == 204;
+}
+
+// Stops joining the network, and the core's own reconnecting, before joining again or starting the AP
+static void stopStation() {
+  #ifdef ESP8266
+  WiFi.disconnect();
+  #else
+  WiFi.disconnect(false, true);
+  #endif
+}
 
 const int RSSI_MAX = -50; // define maximum strength of signal in dBm
 const int RSSI_MIN = -100; // define minimum strength of signal in dBm
@@ -81,6 +99,16 @@ CWifiManager::CWifiManager(CDevice *device)
   server = new AsyncWebServer(WEB_SERVER_PORT);
   // The settings are in EEPROM: don't write them to the WiFi stack's flash too (on every wake)
   WiFi.persistent(false);
+  // Why joining failed: decides the transmit power step-down and goes in the log
+  #ifdef ESP8266
+  staDisconnectedHandler = WiFi.onStationModeDisconnected([this](const WiFiEventStationModeDisconnected &e) {
+    disconnectReason = (uint8_t)e.reason;
+  });
+  #else
+  WiFi.onEvent([this](arduino_event_id_t, arduino_event_info_t info) {
+    disconnectReason = (uint8_t)info.wifi_sta_disconnected.reason;
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  #endif
   connect();
 
   #ifdef MQTT
@@ -108,13 +136,16 @@ void CWifiManager::connect() {
   if (strlen(SSID)) {
 
     // Join AP from Config
-    Log.infoln("Connecting to WiFi: '%s' with power %i", SSID, configuration.wifiPower);
+    // The password's length (not the password) tells a mistyped or truncated one apart
+    Log.infoln("Connecting to WiFi: '%s' (password of %u characters) at %D dBm", SSID,
+      (unsigned)strlen(configuration.wifiPassword), txPower() / 4.0);
     if (device) {
       device->setNetworkInfo(SSID, "");
       if (device->getState() != DeviceState::WIFI_OFFLINE) {
         device->setState(DeviceState::WIFI_CONNECTING);
       }
     }
+    disconnectReason = 0;
     WiFi.mode(WIFI_STA);
     WiFi.begin(SSID, configuration.wifiPassword);
     applyTxPower();
@@ -124,7 +155,6 @@ void CWifiManager::connect() {
     #else
     WiFi.setSleep(false);
     #endif
-    wifiRetries = 0;
 
   } else {
 
@@ -151,32 +181,37 @@ void CWifiManager::connect() {
 }
 
 // configuration.wifiPower is in 0.25 dBm steps (78 = 19.5 dBm)
+int8_t CWifiManager::txPower() {
+  return txPowerStepDown ? min(configuration.wifiPower, (int8_t)WIFI_STEP_DOWN_POWER) : configuration.wifiPower;
+}
+
 void CWifiManager::applyTxPower() {
   #ifdef ESP8266
-  WiFi.setOutputPower(constrain(configuration.wifiPower, 0, 82) / 4.0f);
+  WiFi.setOutputPower(constrain(txPower(), 0, 82) / 4.0f);
   #else
-  wifi_power_t txPower = WIFI_POWER_19_5dBm; // default
-  switch (configuration.wifiPower) {
-    case 76: txPower = WIFI_POWER_19dBm; break;   // 19dBm
-    case 74: txPower = WIFI_POWER_18_5dBm; break; // 18.5dBm
-    case 68: txPower = WIFI_POWER_17dBm; break;   // 17dBm
-    case 60: txPower = WIFI_POWER_15dBm; break;   // 15dBm
-    case 52: txPower = WIFI_POWER_13dBm; break;   // 13dBm
-    case 44: txPower = WIFI_POWER_11dBm; break;   // 11dBm
-    case 34: txPower = WIFI_POWER_8_5dBm; break;  // 8.5dBm
-    case 28: txPower = WIFI_POWER_7dBm; break;    // 7dBm
-    case 20: txPower = WIFI_POWER_5dBm; break;    // 5dBm
-    case 8:  txPower = WIFI_POWER_2dBm; break;    // 2dBm
-    case -4: txPower = WIFI_POWER_MINUS_1dBm; break; // -1dBm
-    default: txPower = WIFI_POWER_19_5dBm; // 19.5dBm
+  wifi_power_t power = WIFI_POWER_19_5dBm; // default
+  switch (txPower()) {
+    case 76: power = WIFI_POWER_19dBm; break;   // 19dBm
+    case 74: power = WIFI_POWER_18_5dBm; break; // 18.5dBm
+    case 68: power = WIFI_POWER_17dBm; break;   // 17dBm
+    case 60: power = WIFI_POWER_15dBm; break;   // 15dBm
+    case 52: power = WIFI_POWER_13dBm; break;   // 13dBm
+    case 44: power = WIFI_POWER_11dBm; break;   // 11dBm
+    case 34: power = WIFI_POWER_8_5dBm; break;  // 8.5dBm
+    case 28: power = WIFI_POWER_7dBm; break;    // 7dBm
+    case 20: power = WIFI_POWER_5dBm; break;    // 5dBm
+    case 8:  power = WIFI_POWER_2dBm; break;    // 2dBm
+    case -4: power = WIFI_POWER_MINUS_1dBm; break; // -1dBm
+    default: power = WIFI_POWER_19_5dBm; // 19.5dBm
   }
-  WiFi.setTxPower(txPower);
+  WiFi.setTxPower(power);
   #endif
 }
 
 void CWifiManager::listen() {
 
   status = WF_LISTENING;
+  wifiRetries = 0;   // A drop later starts a new round of attempts
   if (!serverStarted) {
     serverStarted = true;
     startServer();
@@ -312,12 +347,20 @@ void CWifiManager::loop() {
       if (isApMode()) {
         Log.noticeln("WiFi AP '%s' ready, IP address: %s", softAP_SSID, WiFi.softAPIP().toString().c_str());
       } else {
-        Log.noticeln("WiFi connected to '%s', IP address: %s, gateway: %s, subnet: %s, RSSI: %i dBm",
+        Log.noticeln("WiFi connected to '%s', IP address: %s, gateway: %s, subnet: %s, RSSI: %i dBm, TX power: %D dBm",
           WiFi.SSID().c_str(),
           WiFi.localIP().toString().c_str(),
           WiFi.gatewayIP().toString().c_str(),
           WiFi.subnetMask().toString().c_str(),
-          WiFi.RSSI());
+          WiFi.RSSI(),
+          txPower() / 4.0);
+        if (txPowerStepDown && configuration.wifiPower > WIFI_STEP_DOWN_POWER) {
+          // Joining at the full power would fail the same way at every boot (and every deep sleep wake)
+          Log.noticeln("Joined at %D dBm after authentication failed at %D dBm: saving %D dBm as the WiFi power",
+            WIFI_STEP_DOWN_POWER / 4.0, configuration.wifiPower / 4.0, WIFI_STEP_DOWN_POWER / 4.0);
+          configuration.wifiPower = WIFI_STEP_DOWN_POWER;
+          EEPROM_saveConfig();
+        }
       }
       // Start listening for requests
       listen();
@@ -347,11 +390,7 @@ void CWifiManager::loop() {
       if (++wifiRetries > 1) {
         Log.warningln("Failed to find previous AP (wifi status %i), create an AP instead", WiFi.status());
         strcpy(SSID, "");
-        #ifdef ESP8266
-        WiFi.disconnect();
-        #else
-        WiFi.disconnect(false, true);
-        #endif
+        stopStation();
         connect();
       } else {
         Log.warningln("Can't find previous AP (wifi status %i) trying again attempt: %i", WiFi.status(), wifiRetries);
@@ -368,11 +407,27 @@ void CWifiManager::loop() {
         connect();
       } break;
       case WF_CONNECTING: {
-        if (millis() - tMillis > MAX_CONNECT_TIMEOUT_MS) {
+        const uint8_t reason = disconnectReason;
+        if (strlen(SSID) && isAuthFailure(reason) && !txPowerStepDown && configuration.wifiPower > WIFI_STEP_DOWN_POWER) {
+          // Right away, not at the timeout: once is enough to tell
+          Log.warningln("Authentication with '%s' failed (reason %u) at %D dBm, retrying at %D dBm",
+            SSID, reason, configuration.wifiPower / 4.0, WIFI_STEP_DOWN_POWER / 4.0);
+          txPowerStepDown = true;
+          tMillis = millis();
+          stopStation();
+          connect();
+        } else if (millis() - tMillis > MAX_CONNECT_TIMEOUT_MS) {
           tMillis = millis();
           if (++wifiRetries > 3) {
-            Log.warningln("Connecting failed (wifi status %i), create an AP instead", WiFi.status());
+            Log.warningln("Connecting failed (wifi status %i, reason %u), create an AP instead", WiFi.status(), reason);
+            if (isAuthFailure(reason)) {
+              Log.warningln("Authentication kept failing: check the WiFi password, and that the network allows WPA2 on 2.4 GHz");
+            }
             strcpy(SSID, "");
+            stopStation();
+          } else {
+            Log.warningln("Connecting to '%s' timed out (wifi status %i, reason %u), attempt %i",
+              SSID, WiFi.status(), reason, wifiRetries + 1);
           }
           connect();
         }
@@ -459,6 +514,9 @@ void CWifiManager::handleWifi(AsyncWebServerRequest *request) {
 
     ssid.toCharArray(configuration.wifiSsid, sizeof(configuration.wifiSsid));
     password.toCharArray(configuration.wifiPassword, sizeof(configuration.wifiPassword));
+    if (password.length() >= sizeof(configuration.wifiPassword)) {
+      Log.warningln("WiFi password of %u characters cut to %u", password.length(), sizeof(configuration.wifiPassword) - 1);
+    }
     configuration.wifiPower = wifiPower;
 
     Log.noticeln("Saved config SSID: '%s'", configuration.wifiSsid);
@@ -934,7 +992,12 @@ bool CWifiManager::updateConfigFromJson(JsonDocument jsonObj, String *error) {
     strlcpy(c.wifiSsid, jsonObj["wifiSsid"] | "", sizeof(c.wifiSsid));
   }
   if (!jsonObj["wifiPassword"].isNull()) {
-    strlcpy(c.wifiPassword, jsonObj["wifiPassword"] | "", sizeof(c.wifiPassword));
+    const char *password = jsonObj["wifiPassword"] | "";
+    if (strlen(password) >= sizeof(c.wifiPassword)) {
+      if (error) *error = "wifiPassword is longer than 62 characters";
+      return false;
+    }
+    strlcpy(c.wifiPassword, password, sizeof(c.wifiPassword));
   }
   if (!jsonObj["wifiPower"].isNull()) {
     c.wifiPower = jsonObj["wifiPower"].as<int8_t>();

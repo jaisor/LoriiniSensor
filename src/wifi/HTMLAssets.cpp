@@ -137,7 +137,7 @@ const char htmlWifi[] PROGMEM = R"=====(
             <input type='text' id='ssid' name='ssid' value='%s'>
           </label>
           <label>WPA2 password
-            <input type='password' id='pass' name='password' minlength='8' autocomplete='off' required>
+            <input type='password' id='pass' name='password' minlength='8' maxlength='62' autocomplete='off' required>
           </label>
           <label>
             WiFi Power

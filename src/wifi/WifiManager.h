@@ -36,6 +36,13 @@ private:
   char softAP_SSID[32];
   char SSID[32];
   unsigned long tsAPReboot;
+  // Authentication failed at the configured transmit power: joining at WIFI_STEP_DOWN_POWER (for this boot,
+  // and saved once that works)
+  bool txPowerStepDown = false;
+  std::atomic<uint8_t> disconnectReason{0};   // Last station disconnect reason since connect() (WiFi event task)
+  #ifdef ESP8266
+  WiFiEventHandler staDisconnectedHandler;    // Keeps the handler registered
+  #endif
 
   AsyncWebServer* server;
   bool serverStarted = false;  // Routes are registered once; the server stays up across WiFi drops
@@ -77,6 +84,7 @@ private:
 
   bool isApMode();
   bool sleepEnabled();   // Set to sleep, and able to: there is something to report to
+  int8_t txPower();   // In 0.25 dBm steps: the configured power, or the step-down one
   void applyTxPower();
 
   bool updateConfigFromJson(JsonDocument jsonObj, String *error = nullptr);
