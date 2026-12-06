@@ -35,6 +35,7 @@ public:
   // History of a value, oldest first: i = 0..getHistoryCount()-1, NAN where unknown
   uint8_t getHistoryCount() const { return historyCount; }
   float getHistory(EnvValue v, uint8_t i) const;
+  unsigned long getHistoryAge(unsigned long now) const { return now - tsHistory; }   // Of the newest point
 
 protected:
   CEnvSensor(SensorModel model, uint8_t address, uint8_t values, unsigned long intervalMs);

@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        environment: [waveshare_s3_lcd169]
+        environment: [waveshare_s3_lcd169, esp32, esp32c3, esp32c3_usb, esp32s3, xiao_esp32c3, xiao_esp32s3, xiao_esp32c6, xiao_esp32c5, esp8266]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4

@@ -1,8 +1,8 @@
 #include <Arduino.h>
 #include <ArduinoLog.h>
 
-#if !defined(ESP32)
-  #error This code is intended to run on the ESP32 platform! Please check your Tools->Board setting.
+#if !defined(ESP32) && !defined(ESP8266)
+  #error This code is intended to run on the ESP32 or ESP8266 platform! Please check your Tools->Board setting.
 #endif
 
 #include "Configuration.h"
@@ -75,6 +75,14 @@ void loop() {
   if (wifiManager->isRebootNeeded()) {
     return;
   }
+
+  #ifdef DEEP_SLEEP
+  // Not before a smooth boot: sleeping sooner would count towards a factory reset
+  if (smoothBoot && wifiManager->isSleepDue()) {
+    wifiManager->prepareSleep();
+    device->deepSleep(configuration.deepSleepDurationSec);
+  }
+  #endif
 
   delay(5);
   yield();

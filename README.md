@@ -11,6 +11,10 @@ WiFi with a setup access point, a web UI for configuration, OTA updates, and a s
 showing the I2C sensors it finds: current / voltage monitors and environment sensors, several at once. The
 readings are also published over MQTT, with Home Assistant discovery.
 
+The same firmware also builds **headless**, for plain ESP32, ESP32-C3, ESP32-S3, Seeed XIAO and ESP8266 boards
+without a screen: set up and read through the web UI, MQTT and the JSON API, with optional deep sleep between
+readings for battery power (see [Headless boards](#headless-boards)).
+
 The WiFi manager, web pages, MQTT topics and configuration storage follow [ESP_LED_Controller](https://github.com/jaisor/ESP_LED_Controller).
 
 ## Build and flash
@@ -23,6 +27,70 @@ pio device monitor           # serial log over the native USB port
 
 If the board doesn't show up as a serial port, hold **BOOT**, press **RST**, release BOOT, and upload again.
 
+## Headless boards
+
+Boards without the Waveshare screen build from the environments below (`pio run -e xiao_esp32c3 -t upload`, ...).
+They have no screen, buttons or buzzer: everything is done on the web UI, and the readings go out over MQTT and
+`/api`. Sensors go on the board's default I2C pins (VCC 3.3V, GND):
+
+| Environment | Board | SDA | SCL |
+|---|---|---|---|
+| `esp32` | ESP32 DevKit (ESP-WROOM-32), 4MB | GPIO 21 | GPIO 22 |
+| `esp32c3` | ESP32-C3 DevKitM-1 and other C3 boards with a USB-UART bridge chip, 4MB | GPIO 8 | GPIO 9 |
+| `esp32c3_usb` | ESP32-C3 SuperMini and other C3 boards whose USB port is the chip's own, 4MB | GPIO 8 | GPIO 9 |
+| `esp32s3` | ESP32-S3 DevKitC-1 and similar, 4MB or more | GPIO 8 | GPIO 9 |
+| `xiao_esp32c3` | Seeed XIAO ESP32C3 | D4 (GPIO 6) | D5 (GPIO 7) |
+| `xiao_esp32s3` | Seeed XIAO ESP32S3 (and Sense) | D4 (GPIO 5) | D5 (GPIO 6) |
+| `xiao_esp32c6` | Seeed XIAO ESP32C6 | D4 (GPIO 22) | D5 (GPIO 23) |
+| `xiao_esp32c5` | Seeed XIAO ESP32C5 | D4 | D5 |
+| `esp8266` | ESP-12E / ESP-12F boards: NodeMCU, Wemos D1 mini | D2 (GPIO 4) | D1 (GPIO 5) |
+
+A C3 board without a bridge chip built as `esp32c3` runs, but its log doesn't come out on USB: use
+`esp32c3_usb`.
+
+Other pins: add `-D I2C_SDA=<gpio> -D I2C_SCL=<gpio>` to the environment's `build_flags`. Another board of the
+same chip family usually works with its own `board =` in a copy of the closest environment.
+
+**Setup.** As on the Waveshare board, with no network configured the device starts the access point
+`LoriiniSensor_<chip id>` (password `password123`). The access point is also a captive portal: a phone or laptop
+joining it is offered the WiFi page by itself (otherwise open <http://192.168.4.1>). Once on your network, find the
+device's address in your router, or set up MQTT and read `ip` from `<base>/json`.
+
+**ESP8266.** The web pages are kept in flash and the log buffer is smaller (2KB), but RAM is still tight (about
+35KB free once running). MQTT runs from the main loop, as the ESP8266 has no tasks, so connection attempts to a
+broker that can't be reached hold up the loop for a few seconds.
+
+### Deep sleep
+
+For battery-powered sensors, **Deep sleep** on the Device page (also `deepSleepDurationSec` in the backup file,
+`/config` and the MQTT `config` topic; 0 or 10 to 3600 seconds) makes the device report and sleep in a cycle, like
+[wifi-climate-sensor](https://github.com/jaisor/wifi-climate-sensor):
+
+1. Wake (a fresh boot), join the network, find the sensors and take readings.
+2. Connect to MQTT and publish the diagnostics and every sensor that answers, then wait 2 seconds for a retained
+   message on `<base>/config` (which can change the settings, including turning sleep off).
+3. Power the sensors down (INA219 / INA3221 power-down mode, BME280 sleep mode) and deep sleep for the set time,
+   waking on a timer.
+
+It needs an MQTT server: without one the device has nothing to report to and stays awake. It doesn't sleep:
+
+- for a minute after power on or a reset (not after a wake), so the web page can be reached;
+- for two minutes after any web request: the status page, which refreshes every second, keeps it awake while open;
+- while in setup mode (the access point) with someone connected, or no network configured;
+- while no sensors are found: it keeps looking for one (every 5 seconds) and sleeps once one is found and reported;
+- during an OTA update.
+
+If the network or the broker can't be reached within a minute it sleeps anyway and tries again at the next wake.
+To turn sleep off without catching the device awake, publish `{"deepSleepDurationSec":0}` retained to
+`<base>/config`, or factory reset it.
+
+While it sleeps the device stays `online` on MQTT: it disconnects cleanly, so the broker doesn't send the last will.
+Discovery instead gives every entity an `expire_after` of two sleep periods plus a minute, so Home Assistant shows
+the values as unavailable once the device misses two wakes. Waking from deep sleep doesn't count towards the factory
+reset (and doesn't write to flash); power-cycling still does.
+
+**ESP8266:** the timer wakes the chip through its reset pin: wire GPIO16 (D0) to RST, or it never wakes.
+
 ## First boot
 
 With no network configured the device starts an access point and shows it on screen:
@@ -30,21 +98,34 @@ With no network configured the device starts an access point and shows it on scr
 - SSID `LoriiniSensor_<chip id>`, password `password123`
 - open <http://192.168.4.1>, go to ⚙️ → **WiFi** and enter your network
 
-After it joins your network the screen shows the IP address of the web UI. If the network can't be found it falls
-back to the access point, and from there retries the network every minute while nobody is connected.
+After it joins your network the screen shows the IP address of the web UI. If it can't join the network within
+a minute it falls back to the access point, and from there retries the network every minute while nobody is
+connected.
+
+If joining fails authentication (`AUTH_FAIL` in the log) at more than 8.5 dBm, the device retries at 8.5 dBm and,
+if that works, keeps it as its transmit power (the WiFi page shows it). Many ESP32-C3 boards, the C3 SuperMini
+especially, can't complete the handshake at full power. If it fails at 8.5 dBm too, check the password (the log
+gives its length; up to 62 characters) and that the network allows WPA2 on 2.4 GHz: WPA/TKIP-only and WPA3-only
+networks are refused.
 
 ## Web UI
 
 | Route | |
 |---|---|
-| `/` | Status: network, time, live values of every sensor, battery, memory |
-| `/wifi` | Network and transmit power (saves and reboots) |
-| `/device` | Name, timezone, screen brightness, screen saver, button sounds volume, detected sensors and shunt resistors (applied live), config export/import, reboot, factory reset |
+| `/` | Sensor dashboard (below), then status: network, time, deep sleep, battery, memory |
+| `/wifi` | Network and transmit power (saves and reboots); lists the networks nearby to pick from |
+| `/wifi/scan` | Networks nearby as JSON (`?refresh` scans again) |
+| `/device` | Name, timezone, screen brightness, screen saver, button sounds volume (Waveshare) or deep sleep (headless), detected sensors and shunt resistors (applied live), config export/import, reboot, factory reset |
 | `/mqtt` | MQTT broker, base topic, Home Assistant discovery and publish interval (applied live), connection status, topic list |
 | `/update` | OTA firmware update (ElegantOTA) |
-| `/api` | Status JSON, including a `sensors` array with each sensor's readings |
+| `/api` | Status JSON, including a `sensors` array with each sensor's `id` and readings |
+| `/api/history?id=` | The graph history the device keeps for a sensor: 10 min of environment values (6 s apart), 20 s of current per power channel (200 ms apart), oldest first |
 | `/config` | `GET` settings JSON (no WiFi password), `POST` JSON to import (saves and reboots) |
 | `/log` | Recent log lines (reading clears them) |
+
+In setup mode (access point) any other address redirects to `/wifi` (captive portal).
+
+The status page opens with a dashboard: a card per detected sensor, with a row per value (temperature, humidity, ...) or, for the current monitors, per channel (current, voltage and power). Each value is shown large with a graph of the last 10 minutes to its right; hovering over or touching a graph shows the value at that time, and the caption gives the range. The graphs start with the history the device keeps (`/api/history`) and grow from the page's polls of `/api` every second, so voltage and power graphs fill while the page is open. Cards collapse with a click on their title, and the browser remembers that.
 
 ## OTA updates (ElegantOTA Pro)
 
@@ -71,7 +152,8 @@ The firmware only uses the API both versions share (`begin`, `onStart`, `onEnd`,
 
 ## Sensors
 
-Sensors go on the board's I2C bus (also on the extension header) and are found automatically: at boot, and every
+Sensors go on the board's I2C bus (also on the extension header; headless boards: see the table
+[above](#headless-boards)) and are found automatically: at boot, and every
 5 seconds after, so they can be plugged in while it runs. Each one gets its own page in the carousel, and any
 mix of them can be connected at once as long as their addresses differ (up to 8).
 
@@ -151,7 +233,112 @@ Assistant restarts (`homeassistant/status`). The topics are
 `homeassistant/sensor/LoriiniSensor_<device id>/<entity>/config`.
 
 MQTT runs in its own task, so a broker that can't be reached (connection attempts every 15 seconds, each
-blocking for seconds) never stalls the screen or buttons.
+blocking for seconds) never stalls the screen or buttons (on the ESP8266, which has no tasks, it runs from the
+main loop).
+
+### Grafana dashboard
+
+[docs/grafana-dashboard.json](docs/grafana-dashboard.json) charts the MQTT values in Grafana. It has these rows:
+
+| Row | Panels |
+|---|---|
+| Environment | Temperature, humidity, pressure and gas resistance: the latest value and a chart, a series per sensor |
+| Power | One row per INA219 / INA3221 (the *Power sensor* selector): current, voltage and power, a series per channel. Channels without bus voltage are left out |
+| Ranges (last 24h) | Minimum and maximum of each environment value, per sensor |
+| Device (collapsed) | WiFi signal, uptime, free heap, sensor count, battery (Waveshare) and publish interval |
+
+The chart legends list the last value and the minimum, maximum and mean over the selected time range. Pick
+the device with the *Device* selector at the top, which lists devices by the name set on their Device page.
+
+#### How it fits together
+
+```
+device ──MQTT──> broker ──> mqtt-json-prometheus-exporter ──/metrics──> Prometheus ──> Grafana
+```
+
+The device publishes JSON to the broker (topics in the table above). The
+[mqtt-json-prometheus-exporter](https://github.com/jaisor/mqtt-json-prometheus-exporter) subscribes to those
+topics and turns every numeric JSON field into a Prometheus gauge, named from a prefix and the field's path, and
+labelled from the topic's `+device` / `+sensor` levels. Prometheus scrapes the exporter, and the dashboard
+queries Prometheus.
+
+1. **Device:** set the broker on the MQTT page. Note the base topic (`loriini_sensor` by default).
+2. **Exporter:** copy [docs/mqtt-json-prometheus-exporter/config.yaml](docs/mqtt-json-prometheus-exporter/config.yaml)
+   into the exporter's configuration folder. Set the broker's address, and change `loriini_sensor` in the
+   patterns if your base topic differs. Keep the prefixes and leave `global.prefix` blank: they make the metric
+   names the dashboard queries. Then run the exporter, e.g. with Docker:
+
+   ```shell
+   docker run -dit --restart unless-stopped --name mqtt-json-prometheus-exporter      -v /etc/mjpe:/config -p 9001:8080      jaisor/mqtt-json-prometheus-exporter:latest
+   ```
+
+   The power monitors' values are in a JSON array (`channels`). The exporter needs to be a version that parses
+   arrays (with `recursive: Yes`); older versions skip them, and the Power rows stay empty.
+3. **Prometheus:** add a scrape job for the exporter:
+
+   ```yaml
+     - job_name: 'mqtt_json'
+       scrape_interval: 30s
+       static_configs:
+       - targets: ['server.lan:9001']
+   ```
+
+4. **Grafana:** open **Dashboards → New → Import**, upload `docs/grafana-dashboard.json`, then choose the
+   Prometheus data source in the *Data source* selector at the top.
+
+The metrics have `device` (device id) and `sensor` (model and I2C address, e.g. `ina3221_42`) labels:
+
+| Metric | From |
+|---|---|
+| `loriini_sensor_temperature_c`, `_humidity_pct`, `_pressure_hpa`, `_gas_ohm` | Environment sensors |
+| `loriini_sensor_channels_<0-2>_voltage_v`, `_current_a`, `_power_w`, `_connected`, `_over_range` | Power sensors, channel 1 is `0`; `connected` and `over_range` are 1 / 0 |
+| `loriini_device_wifi_rssi`, `_uptime_millis`, `_heap_free`, `_sensor_count`, `_battery_v`, ... | `<base>/json`, with a `name` label |
+| `loriini_device_availability`, `loriini_sensor_availability` | `online` = 1, `offline` = 0 |
+
+Notes:
+
+- **Values never expire in the exporter.** A device in deep sleep leaves no gaps in the charts. A dropped sensor
+  keeps its last value, though, and so does a renamed device under its old name, until the exporter restarts.
+  When it restarts, it gets the retained messages from the broker again.
+- **Empty messages:** the device clears a dropped sensor's topics with empty messages. The exporter logs a JSON
+  error for each and carries on.
+- **Missing values:** a sensor shows only in the panels for values it measures. With no BME680 / BME688
+  there is no gas resistance, and the gas panels show no data.
+
+#### Alternative: Telegraf
+
+Telegraf's `mqtt_consumer` with its `prometheus_client` output produces the same metric names. Add this to
+its configuration, with the broker's address and credentials and your base topic:
+
+```toml
+# Sensor values: <base topic>/<device id>/<sensor>/state
+[[inputs.mqtt_consumer]]
+  servers = ["tcp://localhost:1883"]
+  topics = ["loriini_sensor/+/+/state"]
+  name_override = "loriini_sensor"
+  data_format = "json"
+  ## The JSON parser drops booleans unless they are named here; Prometheus gets them as 1 / 0
+  json_string_fields = ["channels_*_connected", "channels_*_over_range"]
+  [[inputs.mqtt_consumer.topic_parsing]]
+    topic = "loriini_sensor/+/+/state"
+    tags = "_/device/sensor/_"
+
+# Device diagnostics: <base topic>/<device id>/json
+[[inputs.mqtt_consumer]]
+  servers = ["tcp://localhost:1883"]
+  topics = ["loriini_sensor/+/json"]
+  name_override = "loriini_device"
+  data_format = "json"
+  tag_keys = ["name"]
+  [[inputs.mqtt_consumer.topic_parsing]]
+    topic = "loriini_sensor/+/json"
+    tags = "_/device/_"
+```
+
+Unlike the exporter, `prometheus_client` stops exporting a metric that hasn't been updated for
+`expiration_interval` (60 s in its sample configuration). Keep that longer than the publish interval, and with
+deep sleep longer than the sleep duration, or the charts have gaps between reports. The charts join points up
+to an hour apart.
 
 ## Factory reset
 

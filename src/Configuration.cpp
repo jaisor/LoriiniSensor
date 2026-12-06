@@ -1,6 +1,11 @@
 #include <Arduino.h>
 #include <EEPROM.h>
 #include <time.h>
+#ifdef ESP8266
+  #include <user_interface.h>
+#else
+  #include <esp_system.h>
+#endif
 #include <version.h>
 #include "Configuration.h"
 
@@ -43,6 +48,12 @@ uint8_t EEPROM_initAndCheckFactoryReset() {
   Log.noticeln("Factory reset counter: %i", resetCounter);
   Log.noticeln("EEPROM length: %i", EEPROM.length());
 
+  if (CONFIG_wokeFromDeepSleep()) {
+    // A sleeping device boots every few minutes: a flash write each time would wear it out
+    Log.noticeln("Woke from deep sleep");
+    return 0;
+  }
+
   // Bump reset counter
   EEPROM.write(EEPROM_FACTORY_RESET, resetCounter + 1);
   EEPROM.commit();
@@ -51,6 +62,7 @@ uint8_t EEPROM_initAndCheckFactoryReset() {
 }
 
 void EEPROM_clearFactoryReset() {
+  if (EEPROM.read(EEPROM_FACTORY_RESET) == 0) return;
   EEPROM.write(EEPROM_FACTORY_RESET, 0);
   EEPROM.commit();
 }
@@ -152,6 +164,16 @@ void EEPROM_loadConfig() {
     configuration.screenSaverSec = SCREEN_SAVER_SEC;
   }
 
+  if (strncmp(configuration._sleepLoaded, "ds1", sizeof(configuration._sleepLoaded))) {
+    Log.infoln("No deep sleep configuration, loading defaults");
+    strcpy(configuration._sleepLoaded, "ds1");
+    configuration.deepSleepDurationSec = 0;
+  }
+  if (!CONFIG_isValidSleep(configuration.deepSleepDurationSec)) {
+    Log.verboseln("Invalid deepSleepDurationSec");
+    configuration.deepSleepDurationSec = 0;
+  }
+
   // Strings come straight from flash, make sure they end
   configuration.name[sizeof(configuration.name) - 1] = '\0';
   if (!strlen(configuration.name)) {
@@ -190,24 +212,80 @@ void EEPROM_wipe() {
   EEPROM.commit();
 }
 
+// The last three bytes of the MAC address
 uint32_t CONFIG_getDeviceId() {
+#ifdef ESP8266
+  return ESP.getChipId();
+#else
   uint32_t chipId = 0;
   for (int i = 0; i < 17; i = i + 8) {
     chipId |= ((ESP.getEfuseMac() >> (40 - i)) & 0xff) << i;
   }
   return chipId;
+#endif
 }
 
 String CONFIG_getChipModel() {
+#ifdef ESP8266
+  return "ESP8266";
+#else
   return ESP.getChipModel();
+#endif
 }
 
 uint8_t CONFIG_getChipRevision() {
+#ifdef ESP8266
+  return 0;
+#else
   return ESP.getChipRevision();
+#endif
 }
 
 uint32_t CONFIG_getFlashChipSize() {
+#ifdef ESP8266
+  return ESP.getFlashChipRealSize();
+#else
   return ESP.getFlashChipSize();
+#endif
+}
+
+uint32_t CONFIG_getHeapSize() {
+#ifdef ESP8266
+  return 80 * 1024;   // DRAM; the SDK keeps part of it
+#else
+  return ESP.getHeapSize();
+#endif
+}
+
+uint32_t CONFIG_getPsramSize() {
+#ifdef ESP8266
+  return 0;
+#else
+  return ESP.getPsramSize();
+#endif
+}
+
+uint32_t CONFIG_getFreePsram() {
+#ifdef ESP8266
+  return 0;
+#else
+  return ESP.getFreePsram();
+#endif
+}
+
+bool CONFIG_wokeFromDeepSleep() {
+#ifdef ESP8266
+  return ESP.getResetInfoPtr()->reason == REASON_DEEP_SLEEP_AWAKE;
+#else
+  return esp_reset_reason() == ESP_RST_DEEPSLEEP;
+#endif
+}
+
+const uint16_t SLEEP_PRESETS[] = { 0, 30, 60, 120, 300, 600, 900, 1800, 3600 };
+const uint8_t SLEEP_PRESET_COUNT = sizeof(SLEEP_PRESETS) / sizeof(SLEEP_PRESETS[0]);
+
+bool CONFIG_isValidSleep(long sec) {
+  return sec == 0 || (sec >= SLEEP_MIN_SEC && sec <= SLEEP_MAX_SEC);
 }
 
 static unsigned long tMillisUp = millis();
@@ -238,6 +316,24 @@ bool CONFIG_isTimeSynced() {
   // The clock starts at the epoch; anything after late 2023 came from an NTP answer
   return time(nullptr) > 1700000000;
 }
+
+bool CONFIG_getLocalTime(struct tm *info) {
+  if (!CONFIG_isTimeSynced()) return false;
+  time_t now = time(nullptr);
+  localtime_r(&now, info);
+  return true;
+}
+
+#ifdef WIFI
+void CONFIG_applyTimezone() {
+  const char *tz = CONFIG_getTzString(configuration.gmtOffset_sec);
+#ifdef ESP8266
+  configTime(tz, configuration.ntpServer);
+#else
+  configTzTime(tz, configuration.ntpServer);
+#endif
+}
+#endif
 
 // { gmtOffset_sec, POSIX TZ string, human-readable label }
 const timezone_entry_t TIMEZONES[] = {

@@ -41,9 +41,15 @@ const CSensor* CSensors::find(uint16_t id) const {
 }
 
 void CSensors::forEach(std::function<void(const CSensor&)> f) const {
-  std::lock_guard<std::mutex> guard(lock);
+  guard_t<decltype(lock)> guard(lock);
   for (uint8_t i = 0; i < count; i++) {
     f(*sensors[i]);
+  }
+}
+
+void CSensors::powerDown() {
+  for (uint8_t i = 0; i < count; i++) {
+    if (sensors[i]->isOnline()) sensors[i]->powerDown();
   }
 }
 
@@ -81,7 +87,7 @@ CSensor* CSensors::identify(uint8_t address) {
 }
 
 void CSensors::add(CSensor *sensor) {
-  std::lock_guard<std::mutex> guard(lock);
+  guard_t<decltype(lock)> guard(lock);
   uint8_t i = count;
   while (i > 0 && sensors[i - 1]->getAddress() > sensor->getAddress()) {
     sensors[i] = sensors[i - 1];
@@ -95,7 +101,7 @@ void CSensors::add(CSensor *sensor) {
 void CSensors::remove(uint8_t index) {
   CSensor *sensor;
   {
-    std::lock_guard<std::mutex> guard(lock);
+    guard_t<decltype(lock)> guard(lock);
     sensor = sensors[index];
     for (uint8_t i = index; i + 1 < count; i++) {
       sensors[i] = sensors[i + 1];

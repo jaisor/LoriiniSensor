@@ -21,6 +21,7 @@
 #define AVG_16           0b010
 #define CT_1100US        0b100
 #define MODE_CONTINUOUS  0b111               // Shunt and bus, continuous
+#define MODE_MASK        0b111               // 000: power-down
 
 #define CONFIG_VALUE (CONFIG_CH_ALL | CONFIG_AVG(AVG_16) | CONFIG_VBUSCT(CT_1100US) | CONFIG_VSHCT(CT_1100US) | MODE_CONTINUOUS)
 
@@ -46,6 +47,10 @@ bool CINA3221::init() {
   Log.infoln("INA3221 at 0x%x, shunts %u mOhm", addr, configuration.ina3221ShuntMilliOhm);
   restart();
   return true;
+}
+
+void CINA3221::powerDown() {
+  I2C_writeReg16(getAddress(), REG_CONFIG, CONFIG_VALUE & ~MODE_MASK);
 }
 
 bool CINA3221::readChannels(power_reading_t *out) {
