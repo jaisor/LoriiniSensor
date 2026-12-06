@@ -55,7 +55,7 @@
   // Any ESP32 / ESP8266 board without a screen (the headless environments in platformio.ini): no
   // buttons, buzzer, battery or power latch, only the I2C bus for the sensors. It is on the board's
   // default pins unless I2C_SDA / I2C_SCL are set as build flags:
-  //   ESP32 DevKit 21 / 22, ESP32-C3 and ESP32-S3 DevKits 8 / 9, XIAO ESP32C3 D4 / D5 (6 / 7),
+  //   ESP32 DevKit 21 / 22, ESP32-C3 boards 7 / 6, ESP32-S3 DevKits 8 / 9, XIAO ESP32C3 D4 / D5 (6 / 7),
   //   XIAO ESP32S3 D4 / D5 (5 / 6), XIAO ESP32C6 D4 / D5 (22 / 23), ESP8266 D2 / D1 (4 / 5)
 
   #ifndef BOARD_NAME
@@ -77,6 +77,17 @@
       #define BOARD_NAME "ESP32-C6"
     #else
       #define BOARD_NAME "ESP32"
+    #endif
+  #endif
+
+  // ESP32-C3 boards other than the XIAO: not the core's 8 / 9, which on the C3 SuperMini and many others
+  // are the LED (a strapping pin) and the BOOT button
+  #if defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(ARDUINO_XIAO_ESP32C3)
+    #ifndef I2C_SDA
+      #define I2C_SDA GPIO_NUM_7
+    #endif
+    #ifndef I2C_SCL
+      #define I2C_SCL GPIO_NUM_6
     #endif
   #endif
 
