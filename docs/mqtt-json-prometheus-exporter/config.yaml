@@ -1,0 +1,53 @@
+# mqtt-json-prometheus-exporter (https://github.com/jaisor/mqtt-json-prometheus-exporter) configuration
+# for Loriini Sensor devices, producing the metrics docs/grafana-dashboard.json queries. See the README,
+# "Grafana dashboard".
+#
+# Topics are <base topic>/<device id>/...: the base topic is set on the device's MQTT page and is
+# loriini_sensor by default. Change loriini_sensor in the patterns below if yours differs; keep the
+# prefixes, they make the metric names the dashboard expects.
+#
+# The power monitors' values are in a JSON array (channels): this needs an exporter version that
+# parses arrays (with recursive: Yes). Older versions skip them, and the dashboard's Power rows stay empty.
+
+mqtt:
+  url: mqtt://localhost:1883   # your broker
+  options:
+    # username: ...
+    # password: ...
+    # full list of options at https://www.npmjs.com/package/mqtt#mqttclientstreambuilder-options
+global:
+  prefix:   # leave blank: a global prefix is prepended to every metric name and the dashboard won't find them
+patterns:
+  # Sensor readings, e.g. loriini_sensor/5321514/ina3221_42/state:
+  #   loriini_sensor_temperature_c, _humidity_pct, _pressure_hpa, _gas_ohm (environment sensors)
+  #   loriini_sensor_channels_<0-2>_voltage_v, _current_a, _power_w, _connected, _over_range (power monitors)
+  # with labels device (the device id) and sensor (model and I2C address, e.g. ina3221_42)
+  - pattern: loriini_sensor/+device/+sensor/state
+    format: json
+    prefix: loriini_sensor_
+    recursive: Yes        # parses the channels array
+    value-map:            # connected / over_range are booleans: exported as 1 / 0
+      "true": 1
+      "false": 0
+
+  # Device diagnostics every minute, e.g. loriini_sensor/5321514/json:
+  #   loriini_device_wifi_rssi, _uptime_millis, _heap_free, _sensor_count, _battery_v, _publish_interval_sec, ...
+  # with labels device and name (the device name, which the dashboard's Device selector shows)
+  - pattern: loriini_sensor/+device/json
+    format: json
+    prefix: loriini_device_
+    label-fields: [name]
+
+  # online / offline: loriini_device_availability{device} and loriini_sensor_availability{device, sensor}
+  - pattern: loriini_sensor/+device/availability
+    format: val
+    prefix: loriini_device_
+    value-map:
+      online: 1
+      offline: 0
+  - pattern: loriini_sensor/+device/+sensor/availability
+    format: val
+    prefix: loriini_sensor_
+    value-map:
+      online: 1
+      offline: 0

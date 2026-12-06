@@ -223,6 +223,110 @@ MQTT runs in its own task, so a broker that can't be reached (connection attempt
 blocking for seconds) never stalls the screen or buttons (on the ESP8266, which has no tasks, it runs from the
 main loop).
 
+### Grafana dashboard
+
+[docs/grafana-dashboard.json](docs/grafana-dashboard.json) charts the MQTT values in Grafana. It has these rows:
+
+| Row | Panels |
+|---|---|
+| Environment | Temperature, humidity, pressure and gas resistance: the latest value and a chart, a series per sensor |
+| Power | One row per INA219 / INA3221 (the *Power sensor* selector): current, voltage and power, a series per channel. Channels without bus voltage are left out |
+| Ranges (last 24h) | Minimum and maximum of each environment value, per sensor |
+| Device (collapsed) | WiFi signal, uptime, free heap, sensor count, battery (Waveshare) and publish interval |
+
+The chart legends list the last value and the minimum, maximum and mean over the selected time range. Pick
+the device with the *Device* selector at the top, which lists devices by the name set on their Device page.
+
+#### How it fits together
+
+```
+device ──MQTT──> broker ──> mqtt-json-prometheus-exporter ──/metrics──> Prometheus ──> Grafana
+```
+
+The device publishes JSON to the broker (topics in the table above). The
+[mqtt-json-prometheus-exporter](https://github.com/jaisor/mqtt-json-prometheus-exporter) subscribes to those
+topics and turns every numeric JSON field into a Prometheus gauge, named from a prefix and the field's path, and
+labelled from the topic's `+device` / `+sensor` levels. Prometheus scrapes the exporter, and the dashboard
+queries Prometheus.
+
+1. **Device:** set the broker on the MQTT page. Note the base topic (`loriini_sensor` by default).
+2. **Exporter:** copy [docs/mqtt-json-prometheus-exporter/config.yaml](docs/mqtt-json-prometheus-exporter/config.yaml)
+   into the exporter's configuration folder. Set the broker's address, and change `loriini_sensor` in the
+   patterns if your base topic differs. Keep the prefixes and leave `global.prefix` blank: they make the metric
+   names the dashboard queries. Then run the exporter, e.g. with Docker:
+
+   ```shell
+   docker run -dit --restart unless-stopped --name mqtt-json-prometheus-exporter      -v /etc/mjpe:/config -p 9001:8080      jaisor/mqtt-json-prometheus-exporter:latest
+   ```
+
+   The power monitors' values are in a JSON array (`channels`). The exporter needs to be a version that parses
+   arrays (with `recursive: Yes`); older versions skip them, and the Power rows stay empty.
+3. **Prometheus:** add a scrape job for the exporter:
+
+   ```yaml
+     - job_name: 'mqtt_json'
+       scrape_interval: 30s
+       static_configs:
+       - targets: ['server.lan:9001']
+   ```
+
+4. **Grafana:** open **Dashboards → New → Import**, upload `docs/grafana-dashboard.json`, then choose the
+   Prometheus data source in the *Data source* selector at the top.
+
+The metrics have `device` (device id) and `sensor` (model and I2C address, e.g. `ina3221_42`) labels:
+
+| Metric | From |
+|---|---|
+| `loriini_sensor_temperature_c`, `_humidity_pct`, `_pressure_hpa`, `_gas_ohm` | Environment sensors |
+| `loriini_sensor_channels_<0-2>_voltage_v`, `_current_a`, `_power_w`, `_connected`, `_over_range` | Power sensors, channel 1 is `0`; `connected` and `over_range` are 1 / 0 |
+| `loriini_device_wifi_rssi`, `_uptime_millis`, `_heap_free`, `_sensor_count`, `_battery_v`, ... | `<base>/json`, with a `name` label |
+| `loriini_device_availability`, `loriini_sensor_availability` | `online` = 1, `offline` = 0 |
+
+Notes:
+
+- **Values never expire in the exporter.** A device in deep sleep leaves no gaps in the charts. A dropped sensor
+  keeps its last value, though, and so does a renamed device under its old name, until the exporter restarts.
+  When it restarts, it gets the retained messages from the broker again.
+- **Empty messages:** the device clears a dropped sensor's topics with empty messages. The exporter logs a JSON
+  error for each and carries on.
+- **Missing values:** a sensor shows only in the panels for values it measures. With no BME680 / BME688
+  there is no gas resistance, and the gas panels show no data.
+
+#### Alternative: Telegraf
+
+Telegraf's `mqtt_consumer` with its `prometheus_client` output produces the same metric names. Add this to
+its configuration, with the broker's address and credentials and your base topic:
+
+```toml
+# Sensor values: <base topic>/<device id>/<sensor>/state
+[[inputs.mqtt_consumer]]
+  servers = ["tcp://localhost:1883"]
+  topics = ["loriini_sensor/+/+/state"]
+  name_override = "loriini_sensor"
+  data_format = "json"
+  ## The JSON parser drops booleans unless they are named here; Prometheus gets them as 1 / 0
+  json_string_fields = ["channels_*_connected", "channels_*_over_range"]
+  [[inputs.mqtt_consumer.topic_parsing]]
+    topic = "loriini_sensor/+/+/state"
+    tags = "_/device/sensor/_"
+
+# Device diagnostics: <base topic>/<device id>/json
+[[inputs.mqtt_consumer]]
+  servers = ["tcp://localhost:1883"]
+  topics = ["loriini_sensor/+/json"]
+  name_override = "loriini_device"
+  data_format = "json"
+  tag_keys = ["name"]
+  [[inputs.mqtt_consumer.topic_parsing]]
+    topic = "loriini_sensor/+/json"
+    tags = "_/device/_"
+```
+
+Unlike the exporter, `prometheus_client` stops exporting a metric that hasn't been updated for
+`expiration_interval` (60 s in its sample configuration). Keep that longer than the publish interval, and with
+deep sleep longer than the sleep duration, or the charts have gaps between reports. The charts join points up
+to an hour apart.
+
 ## Factory reset
 
 Power-cycle the board 3 times, each within 2 seconds of booting, or use **Factory reset** on the Device page.
