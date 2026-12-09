@@ -1,9 +1,6 @@
 #pragma once
 
-#include "Configuration.h"
-
-#ifdef SENSORS
-
+#include <Arduino.h>
 #include <functional>
 #ifndef ESP8266
   #include <mutex>
@@ -89,5 +86,3 @@ void SENSOR_formatCurrent(float amps, char *value, size_t valueSize, const char 
 void SENSOR_formatVoltage(float volts, char *value, size_t valueSize, const char **unit);
 void SENSOR_formatPower(float watts, char *value, size_t valueSize, const char **unit);
 void SENSOR_formatEnv(EnvValue v, float x, char *value, size_t valueSize, const char **unit);
-
-#endif

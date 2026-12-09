@@ -1,7 +1,7 @@
 #include "sensors/INA3221.h"
 
 #include <ArduinoLog.h>
-#include "Configuration.h"
+#include "sensors/SensorSettings.h"
 #include "sensors/I2C.h"
 
 // Registers (datasheet SBOS576)
@@ -44,7 +44,7 @@ bool CINA3221::init() {
     Log.warningln("INA3221 at 0x%x didn't take the configuration (read back 0x%x)", addr, config);
     return false;
   }
-  Log.infoln("INA3221 at 0x%x, shunts %u mOhm", addr, configuration.ina3221ShuntMilliOhm);
+  Log.infoln("INA3221 at 0x%x, shunts %u mOhm", addr, sensorSettings.ina3221ShuntMilliOhm);
   restart();
   return true;
 }
@@ -54,7 +54,7 @@ void CINA3221::powerDown() {
 }
 
 bool CINA3221::readChannels(power_reading_t *out) {
-  const float shuntOhm = configuration.ina3221ShuntMilliOhm / 1000.0f;
+  const float shuntOhm = sensorSettings.ina3221ShuntMilliOhm / 1000.0f;
   for (uint8_t ch = 0; ch < 3; ch++) {
     uint16_t shunt, bus;
     if (!I2C_readReg16(getAddress(), REG_SHUNT(ch), shunt) || !I2C_readReg16(getAddress(), REG_BUS(ch), bus)) {

@@ -9,7 +9,7 @@
 //
 // Continuous shunt and bus conversions of all three channels, 1.1ms each, averaged 16 times: a full
 // set every ~106ms. Bus voltage up to 26V (8mV steps), shunt range +-163.8mV (40uV steps). Current
-// comes from configuration.ina3221ShuntMilliOhm, the same for all channels: the common boards have
+// comes from sensorSettings.ina3221ShuntMilliOhm, the same for all channels: the common boards have
 // 0.1 ohm shunts, which gives +-1.6A at 0.4mA resolution.
 class CINA3221 : public CPowerSensor {
 

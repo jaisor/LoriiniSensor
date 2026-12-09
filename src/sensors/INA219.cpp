@@ -1,7 +1,7 @@
 #include "sensors/INA219.h"
 
 #include <ArduinoLog.h>
-#include "Configuration.h"
+#include "sensors/SensorSettings.h"
 #include "sensors/I2C.h"
 
 // Registers (datasheet SBOS448)
@@ -39,7 +39,7 @@ bool CINA219::init() {
     Log.verboseln("0x%x is not an INA219 (config read back 0x%x)", addr, config);
     return false;
   }
-  Log.infoln("INA219 at 0x%x, shunt %u mOhm", addr, configuration.ina219ShuntMilliOhm);
+  Log.infoln("INA219 at 0x%x, shunt %u mOhm", addr, sensorSettings.ina219ShuntMilliOhm);
   restart();
   return true;
 }
@@ -55,7 +55,7 @@ bool CINA219::readChannels(power_reading_t *out) {
   }
   const int16_t shuntRaw = (int16_t)shunt;
   out[0].voltage = (bus >> 3) * 0.004f;
-  out[0].current = shuntRaw * 10e-6f / (configuration.ina219ShuntMilliOhm / 1000.0f);
+  out[0].current = shuntRaw * 10e-6f / (sensorSettings.ina219ShuntMilliOhm / 1000.0f);
   out[0].overRange = abs(shuntRaw) >= SHUNT_FULL_SCALE;
   return true;
 }

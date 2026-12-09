@@ -15,15 +15,33 @@ The same firmware also builds **headless**, for plain ESP32, ESP32-C3, ESP32-S3,
 without a screen: set up and read through the web UI, MQTT and the JSON API, with optional deep sleep between
 readings for battery power (see [Headless boards](#headless-boards)).
 
-The WiFi manager, web pages, MQTT topics and configuration storage follow [ESP_LED_Controller](https://github.com/jaisor/ESP_LED_Controller).
+It is a gadget on [Loriini Base](https://github.com/jaisor/LoriiniBase), which runs the board (power, buttons,
+touch, buzzer, battery, the LCD and its page carousel), WiFi and the setup access point, the web UI and JSON API,
+settings, MQTT, OTA and deep sleep. This repository holds what is specific to the sensors: their drivers and
+detection, their pages on the screen, the web dashboard, and their MQTT topics and Home Assistant entities.
 
 ## Build and flash
 
+Loriini Base is built from a copy next to this repository ([platformio.ini](platformio.ini) lists it as
+`symlink://../LoriiniBase`), so clone both into the same folder:
+
 ```bash
+git clone https://github.com/jaisor/LoriiniBase.git
+git clone https://github.com/jaisor/LoriiniSensor.git
+cd LoriiniSensor
 pio run                      # build (env waveshare_s3_lcd169)
 pio run -t upload            # flash over USB
 pio device monitor           # serial log over the native USB port
 ```
+
+To build against a release of the base instead, replace that line in `lib_deps` with
+`https://github.com/jaisor/LoriiniBase.git#<tag>`. The GitHub Actions build checks out the base's `main` branch
+next to the repository; the repository variable `LORIINI_BASE_REF` picks another branch or tag.
+
+**Updating from a version before Loriini Base.** The settings move from the old EEPROM layout to the base's
+settings store. They are imported on the first boot of the new firmware (WiFi, name, time zone, screen, sound,
+shunt resistors, MQTT and deep sleep), so the device rejoins its network and keeps its MQTT topics and Home
+Assistant entities. The old copy is then invalidated, so a later factory reset doesn't bring it back.
 
 If the board doesn't show up as a serial port, hold **BOOT**, press **RST**, release BOOT, and upload again.
 
@@ -48,7 +66,8 @@ They have no screen, buttons or buzzer: everything is done on the web UI, and th
 A C3 board without a bridge chip built as `esp32c3` runs, but its log doesn't come out on USB: use
 `esp32c3_usb`.
 
-Other pins: add `-D I2C_SDA=<gpio> -D I2C_SCL=<gpio>` to the environment's `build_flags`. Another board of the
+Other pins: add `-D I2C_SDA=<gpio> -D I2C_SCL=<gpio>` to the environment's `build_flags` (the defaults are in
+Loriini Base's `src/loriini/Board.h`). Another board of the
 same chip family usually works with its own `board =` in a copy of the closest environment.
 
 **Setup.** As on the Waveshare board, with no network configured the device starts the access point
@@ -105,7 +124,7 @@ connected.
 If joining fails authentication (`AUTH_FAIL` in the log) at more than 8.5 dBm, the device retries at 8.5 dBm and,
 if that works, keeps it as its transmit power (the WiFi page shows it). Many ESP32-C3 boards, the C3 SuperMini
 especially, can't complete the handshake at full power. If it fails at 8.5 dBm too, check the password (the log
-gives its length; up to 62 characters) and that the network allows WPA2 on 2.4 GHz: WPA/TKIP-only and WPA3-only
+gives its length; up to 63 characters) and that the network allows WPA2 on 2.4 GHz: WPA/TKIP-only and WPA3-only
 networks are refused.
 
 ## Web UI
@@ -140,8 +159,7 @@ without access to it. To build with the free [ElegantOTA](https://github.com/ayu
    ayushsharma82/ElegantOTA@^3.1.7
    ```
 
-2. In [src/wifi/WifiManager.cpp](src/wifi/WifiManager.cpp), change `#include <ElegantOTAPro.h>` to
-   `#include <ElegantOTA.h>`.
+Loriini Base uses whichever of the two is listed (with neither, the firmware builds without `/update`).
 
 The GitHub Actions build ([.github/workflows/main.yml](.github/workflows/main.yml)) clones the Pro repository with a
 token from the repository secret `ELEGANTOTA_PRO_TOKEN`: a personal access token of an account that can read
@@ -362,7 +380,7 @@ the controls are the same everywhere, and the **Help** page on the device descri
 | Tap **<** / **>** | | | decrease / increase |
 | Long press on the screen | | back to the pages | back to the pages, without saving |
 
-Home is the first sensor page, or Settings while no sensor is connected. Values (brightness, screen saver,
+Home is the first sensor page, or the "Sensors" page (where to connect one) while none is connected. Values (brightness, screen saver,
 sound) apply as they change, so you see or hear them, but only a BOOT hold keeps them; going up, home or
 cancelling puts the old value back.
 
@@ -372,10 +390,10 @@ cancelling puts the old value back.
   one value at a time with its minimum, maximum and a graph of the last 10 minutes, PWR / BOOT stepping through
   the values.
   With no sensors connected a "Sensors" page shows where to connect one.
-- **Settings** - WiFi (details; a BOOT hold forgets the network and restarts in setup mode), Sensors (what was
-  found, and whether it answers), screen brightness, screen saver, button sounds volume, About. The values have
-  on-screen **<** and **>** buttons to tap besides the PWR / BOOT clicks.
-- **Help** - buttons and gestures, sensors, Settings, power, web setup
+- **Settings** - WiFi (details; a BOOT hold forgets the network and restarts in setup mode), screen brightness,
+  screen saver, button sounds volume, About. The values have on-screen **<** and **>** buttons to tap besides the
+  PWR / BOOT clicks. The sensors' pages show whether each one answers; the Device web page lists them too.
+- **Help** - buttons and gestures, sensors, sensors on the web, Settings, screen saver, power, web setup
 
 In setup mode the screen shows how to join the device's WiFi; hold **BOOT** or **PWR**, or double tap, to go to the
 pages instead.

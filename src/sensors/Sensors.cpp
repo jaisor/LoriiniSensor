@@ -1,7 +1,5 @@
 #include "sensors/Sensors.h"
 
-#ifdef SENSORS
-
 #include <ArduinoLog.h>
 #include "sensors/I2C.h"
 #include "sensors/INA219.h"
@@ -230,5 +228,3 @@ void SENSOR_formatEnv(EnvValue v, float x, char *value, size_t size, const char 
     strlcpy(value, "--", size);
   }
 }
-
-#endif

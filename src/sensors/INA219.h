@@ -9,7 +9,7 @@
 //
 // Runs continuously with 32-sample averaging on both ADCs (~17ms per conversion each), 32V bus range
 // and the widest shunt range (+-320mV). Current is computed from the shunt voltage and
-// configuration.ina219ShuntMilliOhm (applied live), so the chip's calibration / current / power
+// sensorSettings.ina219ShuntMilliOhm (applied live), so the chip's calibration / current / power
 // registers aren't used: with a 0.1 ohm shunt that gives +-3.2A at 0.1mA resolution.
 class CINA219 : public CPowerSensor {
 
