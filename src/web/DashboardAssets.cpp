@@ -65,7 +65,7 @@ const char jsDashboard[] PROGMEM = R"=====(
 // each value big with a graph of the last 10 minutes beside it. The graphs start with the history the
 // device keeps (/api/history: 10 min of environment values, 20 s of current) and grow from the polls.
 (function () {
-  var WIN = 600000, POLL_MS = 1000, GAP_MS = 20000, STALE_MS = 5000;
+  var WIN = 600000, POLL_MS = 1000, GAP_MS = 20000, STALE_MS = 5000, TIMEOUT_MS = 6000, SEED_TRIES = 4;
   var ENV = [['temperature_c', 'Temperature'], ['humidity_pct', 'Humidity'], ['pressure_hpa', 'Pressure'], ['gas_ohm', 'Gas resistance']];
   var POWER = [['current_a', 'Current'], ['voltage_v', 'Voltage'], ['power_w', 'Power']];
   var dash = document.getElementById('dash');
@@ -73,6 +73,19 @@ const char jsDashboard[] PROGMEM = R"=====(
   var cards = {};    // sensor id -> card
   var series = {};   // 'id/channel/key' -> { t: [ms], v: [value or null] }
   var seedQueue = [], seeding = false, busy = false, lastOk = Date.now();
+
+  // Given up on after a while: the browser would wait minutes for an answer that stalled, with no polls
+  // meanwhile (and a device set to deep sleep goes to sleep without them)
+  function getJson(url) {
+    var c = new AbortController(), timer = setTimeout(function () { c.abort(); }, TIMEOUT_MS);
+    function done() { clearTimeout(timer); }
+    var p = fetch(url, { signal: c.signal }).then(function (r) {
+      if (!r.ok) { var e = new Error(r.status); e.status = r.status; throw e; }
+      return r.json();
+    });
+    p.then(done, done);
+    return p;
+  }
 
   function dec(x) { var a = Math.abs(x); return x.toFixed(a < 10 ? 2 : a < 100 ? 1 : 0); }
   // [number, unit] as shown
@@ -117,18 +130,20 @@ const char jsDashboard[] PROGMEM = R"=====(
     }
     s.t = t.concat(s.t); s.v = v.concat(s.v);
   }
-  function seed(id) { seedQueue.push(id); nextSeed(); }
+  function seed(id) { seedQueue.push({ id: id, tries: 0 }); nextSeed(); }
   function nextSeed() {
     if (seeding || !seedQueue.length) return;
-    var id = seedQueue.shift();
+    var q = seedQueue.shift(), id = q.id;
     seeding = true;
-    fetch('api/history?id=' + id).then(function (r) { return r.ok ? r.json() : null; }).then(function (h) {
-      if (!h || !cards[id]) return;
+    getJson('api/history?id=' + id).then(function (h) {
+      if (!cards[id]) return;
       var end = Date.now() - h.age_ms;
       (h.channels || []).forEach(function (c, ch) { prepend(id + '/' + ch + '/current_a', c.current_a, end, h.step_ms); });
       for (var k in h.values || {}) prepend(id + '/0/' + k, h.values[k], end, h.step_ms);
       cards[id].cells.forEach(function (cell) { draw(cell, Date.now()); });
-    }).catch(function () {}).then(function () { seeding = false; nextSeed(); });
+    }).catch(function (e) {
+      if (e.status !== 404 && ++q.tries < SEED_TRIES) seedQueue.push(q);   // The device was busy
+    }).then(function () { seeding = false; setTimeout(nextSeed, q.tries ? POLL_MS : 0); });
   }
 
   function draw(cell, now) {
@@ -308,7 +323,7 @@ const char jsDashboard[] PROGMEM = R"=====(
     dash.classList.toggle('stale', Date.now() - lastOk > STALE_MS);
     if (busy) return;
     busy = true;
-    fetch('api').then(function (r) { return r.json(); }).then(function (j) {
+    getJson('api').then(function (j) {
       lastOk = Date.now();
       update(j);
     }).catch(function () {}).then(function () { busy = false; });

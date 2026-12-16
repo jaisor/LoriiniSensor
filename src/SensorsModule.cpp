@@ -138,45 +138,44 @@ void CSensorsModule::handleHistory(AsyncWebServerRequest *request) {
     return;
   }
   const uint16_t id = (uint16_t)request->getParam("id")->value().toInt();
-  AsyncResponseStream *response = request->beginResponseStream("application/json; charset=UTF-8", 1024);
+  CWebPage page;
   bool found = false;
   sensors.forEach([&](const CSensor &s) {
     if (found || s.getId() != id) return;
     found = true;
     const unsigned long now = millis();
-    response->printf("{\"id\":%u,", (unsigned)id);
+    page.printf("{\"id\":%u,", (unsigned)id);
     if (s.getKind() == SensorKind::POWER) {
       const CPowerSensor &p = static_cast<const CPowerSensor&>(s);
       const uint8_t n = p.getHistoryCount();
-      response->printf("\"step_ms\":%u,\"age_ms\":%lu,\"channels\":[", (unsigned)POWER_PUBLISH_MS,
+      page.printf("\"step_ms\":%u,\"age_ms\":%lu,\"channels\":[", (unsigned)POWER_PUBLISH_MS,
         n ? historyAge(p.getHistoryAge(now)) : 0UL);
       for (uint8_t ch = 0; ch < p.getChannelCount(); ch++) {
-        response->print(ch ? ",{\"current_a\":" : "{\"current_a\":");
-        printSeries(*response, n, 5, [&](uint8_t i) { return p.getHistory(ch, i); });
-        response->print('}');
+        page.print(ch ? ",{\"current_a\":" : "{\"current_a\":");
+        printSeries(page, n, 5, [&](uint8_t i) { return p.getHistory(ch, i); });
+        page.print('}');
       }
-      response->print("]}");
+      page.print("]}");
     } else {
       const CEnvSensor &e = static_cast<const CEnvSensor&>(s);
       const uint8_t n = e.getHistoryCount();
-      response->printf("\"step_ms\":%u,\"age_ms\":%lu,\"values\":{", (unsigned)ENV_HISTORY_MS,
+      page.printf("\"step_ms\":%u,\"age_ms\":%lu,\"values\":{", (unsigned)ENV_HISTORY_MS,
         n ? historyAge(e.getHistoryAge(now)) : 0UL);
       bool first = true;
       for (uint8_t i = 0; i < ENV_VALUE_COUNT; i++) {
         const EnvValue v = (EnvValue)i;
         if (!e.has(v)) continue;
-        response->printf("%s\"%s\":", first ? "" : ",", SENSOR_envValueId(v));
+        page.printf("%s\"%s\":", first ? "" : ",", SENSOR_envValueId(v));
         first = false;
-        printSeries(*response, n, v == EnvValue::GAS ? 0 : 2, [&](uint8_t k) { return e.getHistory(v, k); });
+        printSeries(page, n, v == EnvValue::GAS ? 0 : 2, [&](uint8_t k) { return e.getHistory(v, k); });
       }
-      response->print("}}");
+      page.print("}}");
     }
   });
   if (!found) {
-    response->setCode(404);
-    response->print("{\"error\":\"no such sensor\"}");
+    page.print("{\"error\":\"no such sensor\"}");
   }
-  request->send(response);
+  page.send(request, "application/json; charset=UTF-8", found ? 200 : 404, false);
 }
 
 #endif
