@@ -161,9 +161,11 @@ without access to it. To build with the free [ElegantOTA](https://github.com/ayu
 
 Loriini Base uses whichever of the two is listed (with neither, the firmware builds without `/update`).
 
-The GitHub Actions build ([.github/workflows/main.yml](.github/workflows/main.yml)) clones the Pro repository with a
-token from the repository secret `ELEGANTOTA_PRO_TOKEN`: a personal access token of an account that can read
-`softt-io/ElegantOTA-Pro`. Builds without the secret, including pull requests from forks, fail at that step.
+The GitHub Actions build ([.github/workflows/main.yml](.github/workflows/main.yml)) clones a private fork of
+the Pro repository (`jaisor/ElegantOTA-Pro`) with that fork's read-only deploy key, from the repository secret
+`ELEGANTOTA_PRO_DEPLOY_KEY` (Loriini Base's README, OTA updates, has why and how). It builds what the fork has:
+`gh repo sync jaisor/ElegantOTA-Pro` brings in new versions. Builds without the secret, including pull requests from
+forks, fail at that step.
 
 The firmware only uses the API both versions share (`begin`, `onStart`, `onEnd`, `loop`), and
 `ELEGANTOTA_USE_ASYNC_WEBSERVER=1` in `build_flags` applies to both, so nothing else needs to change.
