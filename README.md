@@ -109,6 +109,9 @@ the values as unavailable once the device misses two wakes. Waking from deep sle
 reset (and doesn't write to flash); power-cycling still does.
 
 **ESP8266:** the timer wakes the chip through its reset pin: wire GPIO16 (D0) to RST, or it never wakes.
+On many cheap modules it resets but then hangs, because the flash chip doesn't come back from its power-down: **Keep
+the flash chip on in deep sleep** (Device page, on by default) avoids that. If one still hangs, see Loriini Base's
+README, Headless boards, for the resistor that has fixed it for many.
 
 ## First boot
 
