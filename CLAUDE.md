@@ -13,7 +13,7 @@ pio run -t upload
 pio device monitor           # native USB CDC
 ```
 
-`lib_deps` has `symlink://../LoriiniBase`: the base is a sibling checkout, and a change that needs the base is made there (its own repository, commits and CI). CI checks out LoriiniBase (`vars.LORIINI_BASE_REF`, default `main`) and moves it next to the workspace. `[headless]` holds `LORIINI_HEADLESS` and `lib_ignore = GFX Library for Arduino`. The firmware version comes from the base's build script (`SEMVER` env var, else `dev.<timestamp>`; `CONFIG_getVersionShort()`). Build at least `waveshare_s3_lcd169`, one headless ESP32 env and `esp8266` after changes. There are no unit tests; verification means building and testing on hardware.
+`lib_deps` pins the base to a release tag (`https://github.com/jaisor/LoriiniBase.git#v1.0.0`); CI builds against that. A change that needs the base is made in the sibling checkout `../LoriiniBase` (its own repository, commits, CI and releases): build against it locally by swapping the line for `symlink://../LoriiniBase`, and commit only the tag line, moved to the new release. `[headless]` holds `LORIINI_HEADLESS` and `lib_ignore = GFX Library for Arduino`. The firmware version comes from the base's build script (`SEMVER` env var, else `dev.<timestamp>`; `CONFIG_getVersionShort()`). Build at least `waveshare_s3_lcd169`, one headless ESP32 env and `esp8266` after changes. There are no unit tests; verification means building and testing on hardware.
 
 ## Architecture
 

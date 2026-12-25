@@ -22,11 +22,10 @@ detection, their pages on the screen, the web dashboard, and their MQTT topics a
 
 ## Build and flash
 
-Loriini Base is built from a copy next to this repository ([platformio.ini](platformio.ini) lists it as
-`symlink://../LoriiniBase`), so clone both into the same folder:
+PlatformIO downloads Loriini Base at the release [platformio.ini](platformio.ini) names
+(`https://github.com/jaisor/LoriiniBase.git#v1.0.0` in `lib_deps`):
 
 ```bash
-git clone https://github.com/jaisor/LoriiniBase.git
 git clone https://github.com/jaisor/LoriiniSensor.git
 cd LoriiniSensor
 pio run                      # build (env waveshare_s3_lcd169)
@@ -34,9 +33,9 @@ pio run -t upload            # flash over USB
 pio device monitor           # serial log over the native USB port
 ```
 
-To build against a release of the base instead, replace that line in `lib_deps` with
-`https://github.com/jaisor/LoriiniBase.git#<tag>`. The GitHub Actions build checks out the base's `main` branch
-next to the repository; the repository variable `LORIINI_BASE_REF` picks another branch or tag.
+To work on the base at the same time, clone it next to this repository and replace that line with
+`symlink://../LoriiniBase`: PlatformIO then builds the local copy, uncommitted changes included. Put the release
+tag back before committing (after releasing the base), since the GitHub Actions build uses what `lib_deps` names.
 
 **Updating from a version before Loriini Base.** The settings move from the old EEPROM layout to the base's
 settings store. They are imported on the first boot of the new firmware (WiFi, name, time zone, screen, sound,
