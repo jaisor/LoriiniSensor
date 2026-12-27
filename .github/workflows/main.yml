@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        environment: [waveshare_s3_lcd169, esp32, esp32c3, esp32c3_usb, esp32s3, xiao_esp32c3, xiao_esp32s3, xiao_esp32c6, xiao_esp32c5, esp8266]
+        environment: [waveshare_s3_lcd169, waveshare_s3_amoled18, waveshare_c5_amoled18, esp32, esp32c3, esp32c3_usb, esp32s3, xiao_esp32c3, xiao_esp32s3, xiao_esp32c6, xiao_esp32c5, esp8266]
     steps:
       - uses: actions/checkout@v4
       # Loriini Base comes from the release tag in platformio.ini's lib_deps

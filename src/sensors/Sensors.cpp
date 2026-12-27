@@ -1,6 +1,7 @@
 #include "sensors/Sensors.h"
 
 #include <ArduinoLog.h>
+#include <loriini/BoardIO.h>
 #include "sensors/I2C.h"
 #include "sensors/INA219.h"
 #include "sensors/INA3221.h"
@@ -117,6 +118,8 @@ bool CSensors::scan() {
     const uint8_t address = SCAN_ADDRESSES[a];
     if (count >= SENSOR_MAX) break;
     if (owned(address)) continue;
+    // A chip on the board itself (the V1 AMOLED board's touch chip is at the AHT's 0x38): left alone
+    if (BOARD_isOnboardI2C(address)) continue;
     if (!I2C_probe(address)) {
       failures[a] = 0;  // Gone: identify whatever shows up there next
       continue;

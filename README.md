@@ -6,8 +6,10 @@
   Photo: ClickerHappy, via <a href="https://lafeber.com/pet-birds/">Lafeber</a>.</sub>
 </p>
 
-ESP32-S3 firmware (PlatformIO + Arduino) for the [Waveshare ESP32-S3-Touch-LCD-1.69](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.69):
-WiFi with a setup access point, a web UI for configuration, OTA updates, and a state-driven UI on the 240x280 LCD
+ESP32 firmware (PlatformIO + Arduino) for the Waveshare [ESP32-S3-Touch-LCD-1.69](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.69),
+[ESP32-S3-Touch-AMOLED-1.8](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.8) and
+[ESP32-C5-Touch-AMOLED-1.8](https://docs.waveshare.net/ESP32-C5-Touch-AMOLED-1.8):
+WiFi with a setup access point, a web UI for configuration, OTA updates, and a state-driven UI on the screen
 showing the I2C sensors it finds: current / voltage monitors and environment sensors, several at once. The
 readings are also published over MQTT, with Home Assistant discovery.
 
@@ -23,7 +25,7 @@ detection, their pages on the screen, the web dashboard, and their MQTT topics a
 ## Build and flash
 
 PlatformIO downloads Loriini Base at the release [platformio.ini](platformio.ini) names
-(`https://github.com/jaisor/LoriiniBase.git#v1.0.0` in `lib_deps`):
+(`https://github.com/jaisor/LoriiniBase.git#v1.1.0` in `lib_deps`):
 
 ```bash
 git clone https://github.com/jaisor/LoriiniSensor.git
@@ -32,6 +34,18 @@ pio run                      # build (env waveshare_s3_lcd169)
 pio run -t upload            # flash over USB
 pio device monitor           # serial log over the native USB port
 ```
+
+For the 1.8" AMOLED boards use their environments (`pio run -e waveshare_c5_amoled18 -t upload`):
+
+| Environment | Board | SDA | SCL |
+|---|---|---|---|
+| `waveshare_s3_amoled18` | ESP32-S3-Touch-AMOLED-1.8, V1 (SH8601 panel, FT3168 touch) and V2 (CO5300, CST820) | 15 | 14 |
+| `waveshare_c5_amoled18` | ESP32-C5-Touch-AMOLED-1.8 | 8 | 9 |
+
+They work like the LCD board, with these differences (Loriini Base README, AMOLED boards): the same screens, scaled
+up to the 368x448 AMOLED; button sounds play on the speaker instead of a buzzer; PWR switches them on without a
+latch, and holding it switches the board off through its power management chip. Connect sensors to the SDA and SCL
+pads and 3.3V. An AHT10 / AHT20 can't be used on an S3 V1 board: its touch chip has the same address, 0x38.
 
 To work on the base at the same time, clone it next to this repository and replace that line with
 `symlink://../LoriiniBase`: PlatformIO then builds the local copy, uncommitted changes included. Put the release
